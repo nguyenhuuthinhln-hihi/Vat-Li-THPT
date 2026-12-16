@@ -1,0 +1,19 @@
+{
+  "name": "Vật lí THPT — Học tập & Luyện thi",
+  "short_name": "Vật lí THPT",
+  "description": "Kho kiến thức, công thức LaTeX và luyện thi Vật lí THPT chuẩn chương trình GDPT mới.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "./icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
