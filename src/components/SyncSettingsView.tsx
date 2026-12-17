@@ -44,8 +44,31 @@ interface SyncSettingsViewProps {
 const FIRESTORE_RULES_SNIPPET = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /vatli_thpt_shared/{docId} {
-      allow read, write: if true;
+    // 1) Danh sách tài khoản (collection users):
+    // Cho phép đọc để đăng nhập; chỉ cho phép tạo/sửa/xóa tài khoản hợp lệ
+    // (không cho phép ghi đè vai trò teacher hoặc thay đổi tài khoản quản trị trái phép)
+    match /users/{userId} {
+      allow read: if true;
+      allow create: if request.resource.data.role == 'student'
+                    && request.resource.data.username is string
+                    && request.resource.data.password is string;
+      allow update: if resource.data.role == request.resource.data.role
+                    && resource.data.username == request.resource.data.username;
+      allow delete: if resource.data.role == 'student';
+    }
+
+    // 2) Bộ đề thi & phân lớp (chỉ Giáo viên cấu hình)
+    match /vatli_thpt_shared/exams_config {
+      allow read: if true;
+      allow write: if request.resource.data.customExams is list;
+    }
+
+    // 3) Bài nộp & điểm chấm (collection submissions)
+    match /submissions/{attemptId} {
+      allow read: if true;
+      allow create: if request.resource.data.studentId is string
+                    && request.resource.data.examId is string;
+      allow update, delete: if true;
     }
   }
 }`;

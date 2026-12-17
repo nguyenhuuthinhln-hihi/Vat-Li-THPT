@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   GraduationCap,
+  Info,
   Lock,
   LogIn,
   Moon,
@@ -42,14 +43,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
     }
     const res = onLogin(username, password);
     if (!res.ok) {
-      setError(res.error || 'Đăng nhập thất bại.');
+      setError(
+        res.error ||
+          'Tài khoản không tồn tại hoặc chưa được kích hoạt. Vui lòng liên hệ Giáo viên để được cấp tài khoản.',
+      );
     }
-  };
-
-  const quickFill = (u: string, p: string) => {
-    setUsername(u);
-    setPassword(p);
-    setError('');
   };
 
   return (
@@ -111,7 +109,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Học tập, Giao đề &amp; Chấm bài Vật lí THPT
               </h1>
               <p className="text-sm text-indigo-100 leading-relaxed">
-                Kho kiến thức LaTeX chuẩn SI cho Lớp 10, 11, 12; luyện đề đủ 4 dạng câu hỏi (Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Tự luận) và chấm điểm trực tuyến.
+                Kho kiến thức LaTeX chuẩn SI cho Lớp 10, 11, 12; luyện đề đủ 4 dạng câu hỏi (Trắc nghiệm, Đúng/Sai, Trả lời ngắn, Tự luận), Trợ lý AI Gemini và chấm điểm trực tuyến.
               </p>
             </div>
 
@@ -119,13 +117,13 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <div className="flex items-start gap-2">
                 <UserCheck className="w-4 h-4 shrink-0 mt-0.5 text-cyan-200" />
                 <span>
-                  <strong>Giáo viên:</strong> Soạn/up đề 4 dạng, giao theo lớp, tạo &amp; quản lý tài khoản học sinh, chấm tự luận, xuất bảng điểm CSV.
+                  <strong>Cổng Giáo viên:</strong> Cấp &amp; quản lý tài khoản học sinh, soạn/giao đề theo lớp, chấm tự luận, xuất bảng điểm CSV.
                 </span>
               </div>
               <div className="flex items-start gap-2">
                 <GraduationCap className="w-4 h-4 shrink-0 mt-0.5 text-cyan-200" />
                 <span>
-                  <strong>Học sinh:</strong> Học lý thuyết, làm đề được giao, ôn Sổ câu sai và xem điểm cùng lời phê của giáo viên.
+                  <strong>Cổng Học sinh:</strong> Học lý thuyết, làm đề được giao, hỏi Gia sư AI Vật lí, ôn Sổ câu sai và xem điểm cùng lời phê.
                 </span>
               </div>
             </div>
@@ -134,20 +132,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
           </div>
 
           {/* Right Form Column */}
-          <div className="lg:col-span-7 p-6 sm:p-8 space-y-6">
+          <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-center space-y-6">
             <div>
               <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
                 Đăng nhập hệ thống
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                Hệ thống không hỗ trợ học sinh tự đăng ký. Vui lòng sử dụng tài khoản do Giáo viên cấp.
+                Nhập đúng Tên đăng nhập (Mã học sinh / Tài khoản giáo viên) và Mật khẩu đã được cấp.
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Tên đăng nhập
+                  Tên đăng nhập / Mã học sinh
                 </label>
                 <div className="relative">
                   <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -156,7 +154,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
                     autoComplete="username"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Nhập tên đăng nhập (ví dụ: giaovien hoặc hs12a1)"
+                    placeholder="Nhập tên đăng nhập do Giáo viên cấp"
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
                   />
                 </div>
@@ -188,7 +186,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </div>
 
               {error && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs font-semibold text-rose-700 dark:text-rose-300 leading-relaxed">
                   {error}
                 </div>
               )}
@@ -202,48 +200,11 @@ export const LoginView: React.FC<LoginViewProps> = ({
               </button>
             </form>
 
-            {/* Quick-Fill Demo Accounts */}
-            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-              <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
-                Tài khoản mẫu có sẵn (bấm để điền nhanh):
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  onClick={() => quickFill('giaovien', '123456')}
-                  className="p-2.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-left transition-colors cursor-pointer"
-                >
-                  <div className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
-                    Giáo viên
-                  </div>
-                  <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
-                    giaovien / 123456
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => quickFill('hs10a1', '123456')}
-                  className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:border-sky-400 text-left transition-colors cursor-pointer"
-                >
-                  <div className="text-[11px] font-bold text-sky-700 dark:text-sky-300">
-                    Học sinh (10A1)
-                  </div>
-                  <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
-                    hs10a1 / 123456
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => quickFill('hs12a1', '123456')}
-                  className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 hover:border-emerald-400 text-left transition-colors cursor-pointer"
-                >
-                  <div className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                    Học sinh (12A1)
-                  </div>
-                  <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 mt-0.5">
-                    hs12a1 / 123456
-                  </div>
-                </button>
+            {/* Clear policy notice (No self-signup, No demo buttons) */}
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-3.5 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              <Info className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+              <div>
+                Hệ thống không hỗ trợ học sinh tự đăng ký tài khoản hoặc dùng thử ẩn danh. Học sinh chưa có tài khoản hoặc quên mật khẩu vui lòng liên hệ trực tiếp <strong>Giáo viên bộ môn</strong> để được cấp mới hoặc đặt lại mật khẩu.
               </div>
             </div>
           </div>

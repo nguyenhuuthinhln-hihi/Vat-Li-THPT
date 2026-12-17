@@ -10,9 +10,17 @@ import type {
   WrongQuestionEntry,
 } from '../types';
 
-const STORAGE_KEY = 'vatli_thpt_data_v2';
-const LEGACY_STORAGE_KEY = 'vatli_thpt_data_v1';
-const CURRENT_VERSION = 2;
+const STORAGE_KEY = 'vatli_thpt_data_v3';
+const LEGACY_KEYS = ['vatli_thpt_data_v2', 'vatli_thpt_data_v1'];
+const CURRENT_VERSION = 3;
+
+// Các ID & username mẫu cũ cần tự động dọn sạch khỏi localStorage / cloud
+const LEGACY_MOCK_ACCOUNT_IDS = new Set(['usr_student_10a1', 'usr_student_12a1']);
+const LEGACY_MOCK_USERNAMES = new Set(['hs10a1', 'hs12a1']);
+const LEGACY_MOCK_ATTEMPT_IDS = new Set([
+  'att_seed_pending_12a1',
+  'att_seed_graded_10a1',
+]);
 
 function detectDefaultTheme(): ThemeMode {
   if (typeof window !== 'undefined' && window.matchMedia) {
@@ -21,8 +29,11 @@ function detectDefaultTheme(): ThemeMode {
   return 'light';
 }
 
+/**
+ * Chỉ khởi tạo duy nhất 1 tài khoản quản trị Giáo viên mặc định.
+ * Tuyệt đối KHÔNG tự sinh tài khoản học sinh dùng thử hay dữ liệu bài nộp mẫu.
+ */
 export function createDefaultAccounts(): UserAccount[] {
-  const now = '2026-01-01T00:00:00.000Z';
   return [
     {
       id: 'usr_teacher_default',
@@ -32,117 +43,7 @@ export function createDefaultAccounts(): UserAccount[] {
       role: 'teacher',
       className: 'Giáo viên',
       locked: false,
-      createdAt: now,
-    },
-    {
-      id: 'usr_student_10a1',
-      username: 'hs10a1',
-      password: '123456',
-      fullName: 'Nguyễn Minh Khôi',
-      role: 'student',
-      className: '10A1',
-      locked: false,
-      createdAt: now,
-    },
-    {
-      id: 'usr_student_12a1',
-      username: 'hs12a1',
-      password: '123456',
-      fullName: 'Trần Thảo Vy',
-      role: 'student',
-      className: '12A1',
-      locked: false,
-      createdAt: now,
-    },
-  ];
-}
-
-function createSampleSeedAttempts(): ExamAttempt[] {
-  return [
-    {
-      id: 'att_seed_pending_12a1',
-      examId: 'exam-12-giua-ki-tu-luan',
-      examTitle: 'Đề kiểm tra giữa kì Vật lí 12 — Trắc nghiệm & Tự luận',
-      grade: 12,
-      mode: 'exam',
-      studentId: 'usr_student_12a1',
-      studentName: 'Trần Thảo Vy',
-      studentUsername: 'hs12a1',
-      studentClass: '12A1',
-      startedAt: '2026-02-10T08:00:00.000Z',
-      finishedAt: '2026-02-10T08:31:15.000Z',
-      durationSeconds: 1875,
-      hasEssay: true,
-      status: 'pending_grading',
-      objectiveScore: 4.55,
-      essayMaxScore: 5.46,
-      essayScore: 0,
-      score10: 4.55,
-      manualScoreOverride: null,
-      teacherComment: '',
-      totalQuestions: 8,
-      fullyCorrectCount: 6,
-      partialCount: 0,
-      wrongCount: 0,
-      results: [
-        { questionId: 'e12tl-q1', questionType: 'single_choice', maxPoints: 0.45, earnedPoints: 0.45, isFullyCorrect: true, isPartiallyCorrect: false, isAnswered: true, userAnswer: 1 },
-        { questionId: 'e12tl-q2', questionType: 'single_choice', maxPoints: 0.45, earnedPoints: 0.45, isFullyCorrect: true, isPartiallyCorrect: false, isAnswered: true, userAnswer: 0 },
-        { questionId: 'e12tl-q3', questionType: 'single_choice', maxPoints: 0.45, earnedPoints: 0.45, isFullyCorrect: true, isPartiallyCorrect: false, isAnswered: true, userAnswer: 1 },
-        { questionId: 'e12tl-q4', questionType: 'single_choice', maxPoints: 0.45, earnedPoints: 0.45, isFullyCorrect: true, isPartiallyCorrect: false, isAnswered: true, userAnswer: 2 },
-        { questionId: 'e12tl-q5', questionType: 'true_false', maxPoints: 1.82, earnedPoints: 1.82, isFullyCorrect: true, isPartiallyCorrect: false, isAnswered: true, userAnswer: { a: true, b: false, c: true, d: true }, correctSubCount: 4 },
-        { questionId: 'e12tl-q6', questionType: 'short_answer', maxPoints: 0.91, earnedPoints: 0.91, isFullyCorrect: true, isPartiallyCorrect: false, isAnswered: true, userAnswer: '6' },
-        {
-          questionId: 'e12tl-q7',
-          questionType: 'essay',
-          maxPoints: 2.73,
-          earnedPoints: 0,
-          isFullyCorrect: false,
-          isPartiallyCorrect: false,
-          isAnswered: true,
-          userAnswer:
-            'Vì khí nhận nhiệt nên $Q = +500\\text{ J}$. Ngoại lực nén khí nên khí nhận công $A = +200\\text{ J}$.\nTheo Định luật I NĐLH: $\\Delta U = A + Q = 200 + 500 = +700\\text{ J}$.\nNội năng tăng nên nhiệt độ của khối khí tăng lên.',
-        },
-        {
-          questionId: 'e12tl-q8',
-          questionType: 'essay',
-          maxPoints: 2.73,
-          earnedPoints: 0,
-          isFullyCorrect: false,
-          isPartiallyCorrect: false,
-          isAnswered: true,
-          userAnswer:
-            'Đổi $S = 25\\text{ cm}^2 = 2,5\\times 10^{-3}\\text{ m}^2$.\n$|e_c| = N S \\frac{|\\Delta B|}{\\Delta t} = 200 \\cdot 2,5\\times 10^{-3} \\cdot \\frac{0,6}{0,05} = 6\\text{ V}$.\nDòng điện cảm ứng $I_c = 6 / 3 = 2\\text{ A}$.',
-        },
-      ],
-    },
-    {
-      id: 'att_seed_graded_10a1',
-      examId: 'exam-10-tong-hop',
-      examTitle: 'Đề kiểm tra Vật lí 10 — Động học, Động lực học & Năng lượng',
-      grade: 10,
-      mode: 'exam',
-      studentId: 'usr_student_10a1',
-      studentName: 'Nguyễn Minh Khôi',
-      studentUsername: 'hs10a1',
-      studentClass: '10A1',
-      startedAt: '2026-02-09T14:00:00.000Z',
-      finishedAt: '2026-02-09T14:22:40.000Z',
-      durationSeconds: 1360,
-      hasEssay: false,
-      status: 'graded',
-      objectiveScore: 8.5,
-      essayMaxScore: 0,
-      essayScore: 0,
-      score10: 8.5,
-      manualScoreOverride: null,
-      teacherComment: 'Em làm bài rất chắc tay phần Động lực học. Lưu ý ôn lại công thức Định lí động năng ở câu 12 nhé!',
-      gradedBy: 'Giáo viên Vật lí',
-      gradedAt: '2026-02-09T15:10:00.000Z',
-      totalQuestions: 12,
-      fullyCorrectCount: 10,
-      partialCount: 1,
-      wrongCount: 1,
-      results: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
     },
   ];
 }
@@ -163,9 +64,25 @@ export function createDefaultStorageData(): AppStorageData {
     accounts: createDefaultAccounts(),
     customExams: [],
     examClassAssignments: {},
-    attempts: createSampleSeedAttempts(),
+    attempts: [],
     personalByUser: {},
   };
+}
+
+export function isLegacyMockAccount(account: UserAccount): boolean {
+  if (account.role !== 'student') return false;
+  return (
+    LEGACY_MOCK_ACCOUNT_IDS.has(account.id) ||
+    LEGACY_MOCK_USERNAMES.has(account.username.trim().toLowerCase())
+  );
+}
+
+export function isLegacyMockAttempt(attempt: ExamAttempt): boolean {
+  return (
+    LEGACY_MOCK_ATTEMPT_IDS.has(attempt.id) ||
+    LEGACY_MOCK_ACCOUNT_IDS.has(attempt.studentId) ||
+    LEGACY_MOCK_USERNAMES.has((attempt.studentUsername || '').trim().toLowerCase())
+  );
 }
 
 function ensureDefaultTeacherExists(accounts: UserAccount[]): UserAccount[] {
@@ -181,19 +98,38 @@ function ensureDefaultTeacherExists(accounts: UserAccount[]): UserAccount[] {
   return [fallback, ...accounts];
 }
 
-function normalizeStorageData(raw: unknown): AppStorageData {
+function cleanupAndNormalizeStorage(raw: unknown): AppStorageData {
   const defaults = createDefaultStorageData();
   if (!raw || typeof raw !== 'object') {
     return defaults;
   }
   const obj = raw as Partial<AppStorageData>;
-  const accounts =
-    Array.isArray(obj.accounts) && obj.accounts.length > 0
-      ? ensureDefaultTeacherExists(obj.accounts as UserAccount[])
-      : defaults.accounts;
+
+  // Lọc sạch toàn bộ tài khoản học sinh mẫu cũ
+  const rawAccounts = Array.isArray(obj.accounts) ? (obj.accounts as UserAccount[]) : [];
+  const cleanedAccounts = ensureDefaultTeacherExists(
+    rawAccounts.filter((acc) => acc && typeof acc === 'object' && !isLegacyMockAccount(acc)),
+  );
+
+  // Lọc sạch toàn bộ bài nộp mẫu cũ
+  const rawAttempts = Array.isArray(obj.attempts) ? (obj.attempts as ExamAttempt[]) : [];
+  const cleanedAttempts = rawAttempts.filter(
+    (att) => att && typeof att === 'object' && !isLegacyMockAttempt(att),
+  );
+
+  // Dọn dữ liệu cá nhân gắn với ID mẫu cũ
+  const cleanedPersonal: Record<string, UserPersonalData> = {};
+  if (obj.personalByUser && typeof obj.personalByUser === 'object') {
+    Object.entries(obj.personalByUser).forEach(([uid, val]) => {
+      if (!LEGACY_MOCK_ACCOUNT_IDS.has(uid) && val && typeof val === 'object') {
+        cleanedPersonal[uid] = val as UserPersonalData;
+      }
+    });
+  }
 
   const currentUserId =
-    typeof obj.currentUserId === 'string' && accounts.some((a) => a.id === obj.currentUserId && !a.locked)
+    typeof obj.currentUserId === 'string' &&
+    cleanedAccounts.some((a) => a.id === obj.currentUserId && !a.locked)
       ? obj.currentUserId
       : null;
 
@@ -201,17 +137,14 @@ function normalizeStorageData(raw: unknown): AppStorageData {
     version: CURRENT_VERSION,
     theme: obj.theme === 'dark' || obj.theme === 'light' ? obj.theme : defaults.theme,
     currentUserId,
-    accounts,
+    accounts: cleanedAccounts,
     customExams: Array.isArray(obj.customExams) ? (obj.customExams as Exam[]) : [],
     examClassAssignments:
       obj.examClassAssignments && typeof obj.examClassAssignments === 'object'
         ? (obj.examClassAssignments as Record<string, string[]>)
         : {},
-    attempts: Array.isArray(obj.attempts) ? (obj.attempts as ExamAttempt[]) : defaults.attempts,
-    personalByUser:
-      obj.personalByUser && typeof obj.personalByUser === 'object'
-        ? (obj.personalByUser as Record<string, UserPersonalData>)
-        : {},
+    attempts: cleanedAttempts,
+    personalByUser: cleanedPersonal,
   };
 }
 
@@ -237,29 +170,33 @@ export function generateRandomPassword(length = 6): string {
 export const storageService = {
   load(): AppStorageData {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        return normalizeStorageData(JSON.parse(raw));
+      const rawV3 = localStorage.getItem(STORAGE_KEY);
+      if (rawV3) {
+        const cleaned = cleanupAndNormalizeStorage(JSON.parse(rawV3));
+        this.save(cleaned);
+        return cleaned;
       }
-      // Migrate theme/customExams from v1 if present
-      const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (legacyRaw) {
-        const legacy = JSON.parse(legacyRaw);
-        const fresh = createDefaultStorageData();
-        if (legacy?.theme === 'dark' || legacy?.theme === 'light') {
-          fresh.theme = legacy.theme;
+
+      // Migration & cleanup tự động từ dữ liệu cũ (v2 / v1)
+      for (const oldKey of LEGACY_KEYS) {
+        const legacyRaw = localStorage.getItem(oldKey);
+        if (legacyRaw) {
+          const parsed = JSON.parse(legacyRaw);
+          const migrated = cleanupAndNormalizeStorage(parsed);
+          this.save(migrated);
+          // Dọn sạch bản ghi cũ để không tái phát dữ liệu mẫu
+          LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+          return migrated;
         }
-        if (Array.isArray(legacy?.customExams)) {
-          fresh.customExams = legacy.customExams;
-        }
-        this.save(fresh);
-        return fresh;
       }
+
       const fresh = createDefaultStorageData();
       this.save(fresh);
       return fresh;
     } catch {
-      return createDefaultStorageData();
+      const fresh = createDefaultStorageData();
+      this.save(fresh);
+      return fresh;
     }
   },
 
@@ -273,19 +210,24 @@ export const storageService = {
 
   extractSharedData(data: AppStorageData): SharedAppData {
     return {
-      accounts: data.accounts,
+      accounts: data.accounts.filter((a) => !isLegacyMockAccount(a)),
       customExams: data.customExams,
       examClassAssignments: data.examClassAssignments,
-      attempts: data.attempts,
+      attempts: data.attempts.filter((a) => !isLegacyMockAttempt(a)),
       updatedAt: new Date().toISOString(),
     };
   },
 
-  mergeSharedData(data: AppStorageData, shared: SharedAppData): AppStorageData {
-    const accounts =
-      Array.isArray(shared.accounts) && shared.accounts.length > 0
-        ? ensureDefaultTeacherExists(shared.accounts)
-        : data.accounts;
+  mergeSharedData(data: AppStorageData, shared: Partial<SharedAppData>): AppStorageData {
+    const incomingAccounts = Array.isArray(shared.accounts)
+      ? shared.accounts.filter((a) => !isLegacyMockAccount(a))
+      : data.accounts;
+    const accounts = ensureDefaultTeacherExists(incomingAccounts);
+
+    const incomingAttempts = Array.isArray(shared.attempts)
+      ? shared.attempts.filter((a) => !isLegacyMockAttempt(a))
+      : data.attempts;
+
     const currentUserStillValid =
       data.currentUserId && accounts.some((a) => a.id === data.currentUserId && !a.locked);
 
@@ -297,7 +239,7 @@ export const storageService = {
         shared.examClassAssignments && typeof shared.examClassAssignments === 'object'
           ? shared.examClassAssignments
           : data.examClassAssignments,
-      attempts: Array.isArray(shared.attempts) ? shared.attempts : data.attempts,
+      attempts: incomingAttempts,
       currentUserId: currentUserStillValid ? data.currentUserId : null,
     };
     this.save(next);
@@ -331,14 +273,19 @@ export const storageService = {
   ): { ok: true; data: AppStorageData; user: UserAccount } | { ok: false; error: string } {
     const uname = username.trim().toLowerCase();
     const found = data.accounts.find((a) => a.username.toLowerCase() === uname);
-    if (!found) {
-      return { ok: false, error: 'Tên đăng nhập không tồn tại. Vui lòng liên hệ giáo viên để được cấp tài khoản.' };
-    }
-    if (found.locked) {
-      return { ok: false, error: 'Tài khoản này đang bị tạm khóa. Vui lòng liên hệ giáo viên.' };
+    if (!found || found.locked) {
+      return {
+        ok: false,
+        error:
+          'Tài khoản không tồn tại hoặc chưa được kích hoạt. Vui lòng liên hệ Giáo viên để được cấp tài khoản.',
+      };
     }
     if (found.password !== password) {
-      return { ok: false, error: 'Mật khẩu không chính xác. Vui lòng thử lại.' };
+      return {
+        ok: false,
+        error:
+          'Mật khẩu không chính xác. Vui lòng kiểm tra lại hoặc liên hệ Giáo viên để được đặt lại mật khẩu.',
+      };
     }
     const next: AppStorageData = { ...data, currentUserId: found.id };
     this.save(next);
@@ -356,7 +303,7 @@ export const storageService = {
     userId: string,
     oldPassword: string,
     newPassword: string,
-  ): { ok: true; data: AppStorageData } | { ok: false; error: string } {
+  ): { ok: true; data: AppStorageData; account: UserAccount } | { ok: false; error: string } {
     const user = data.accounts.find((a) => a.id === userId);
     if (!user) return { ok: false, error: 'Không tìm thấy tài khoản.' };
     if (user.password !== oldPassword) {
@@ -365,13 +312,15 @@ export const storageService = {
     if (newPassword.trim().length < 4) {
       return { ok: false, error: 'Mật khẩu mới cần ít nhất 4 ký tự.' };
     }
-    const now = new Date().toISOString();
-    const accounts = data.accounts.map((a) =>
-      a.id === userId ? { ...a, password: newPassword.trim(), updatedAt: now } : a,
-    );
+    const updatedUser: UserAccount = {
+      ...user,
+      password: newPassword.trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    const accounts = data.accounts.map((a) => (a.id === userId ? updatedUser : a));
     const next: AppStorageData = { ...data, accounts };
     this.save(next);
-    return { ok: true, data: next };
+    return { ok: true, data: next, account: updatedUser };
   },
 
   createStudentAccount(
@@ -383,11 +332,13 @@ export const storageService = {
     const username = normalizeUsername(input.username);
     const password = input.password.trim() || generateRandomPassword(6);
 
-    if (!fullName) return { ok: false, error: 'Vui lòng nhập họ tên học sinh.' };
-    if (username.length < 3) return { ok: false, error: 'Tên đăng nhập cần tối thiểu 3 ký tự (chữ không dấu, số).' };
+    if (!fullName) return { ok: false, error: 'Vui lòng nhập họ và tên học sinh.' };
+    if (username.length < 3) {
+      return { ok: false, error: 'Tên đăng nhập cần tối thiểu 3 ký tự (chữ không dấu, số).' };
+    }
     if (password.length < 4) return { ok: false, error: 'Mật khẩu cần tối thiểu 4 ký tự.' };
     if (data.accounts.some((a) => a.username.toLowerCase() === username)) {
-      return { ok: false, error: `Tên đăng nhập "${username}" đã tồn tại.` };
+      return { ok: false, error: `Tên đăng nhập "${username}" đã tồn tại. Vui lòng chọn tên khác.` };
     }
 
     const account: UserAccount = {
@@ -406,14 +357,63 @@ export const storageService = {
     return { ok: true, data: next, account };
   },
 
+  updateStudentAccount(
+    data: AppStorageData,
+    userId: string,
+    input: { fullName: string; className: string; username: string },
+  ): { ok: true; data: AppStorageData; account: UserAccount } | { ok: false; error: string } {
+    const existing = data.accounts.find((a) => a.id === userId && a.role === 'student');
+    if (!existing) return { ok: false, error: 'Không tìm thấy tài khoản học sinh.' };
+
+    const fullName = input.fullName.trim();
+    const className = input.className.trim().toUpperCase();
+    const username = normalizeUsername(input.username);
+
+    if (!fullName) return { ok: false, error: 'Họ và tên không được để trống.' };
+    if (!className) return { ok: false, error: 'Lớp học không được để trống.' };
+    if (username.length < 3) {
+      return { ok: false, error: 'Tên đăng nhập cần tối thiểu 3 ký tự (chữ không dấu, số).' };
+    }
+    if (data.accounts.some((a) => a.id !== userId && a.username.toLowerCase() === username)) {
+      return { ok: false, error: `Tên đăng nhập "${username}" đã được sử dụng bởi tài khoản khác.` };
+    }
+
+    const updatedAccount: UserAccount = {
+      ...existing,
+      fullName,
+      className,
+      username,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const accounts = data.accounts.map((a) => (a.id === userId ? updatedAccount : a));
+    // Đồng bộ tên/lớp mới lên các bài nộp của học sinh này
+    const attempts = data.attempts.map((att) =>
+      att.studentId === userId
+        ? {
+            ...att,
+            studentName: fullName,
+            studentClass: className,
+            studentUsername: username,
+          }
+        : att,
+    );
+
+    const next: AppStorageData = { ...data, accounts, attempts };
+    this.save(next);
+    return { ok: true, data: next, account: updatedAccount };
+  },
+
   bulkCreateStudents(
     data: AppStorageData,
     rows: Array<{ fullName: string; className: string; username?: string; password?: string }>,
+    defaultPassword?: string,
   ): { data: AppStorageData; created: UserAccount[]; skipped: string[] } {
     const existingUsernames = new Set(data.accounts.map((a) => a.username.toLowerCase()));
     const created: UserAccount[] = [];
     const skipped: string[] = [];
     const now = new Date().toISOString();
+    const sharedPwd = defaultPassword && defaultPassword.trim().length >= 4 ? defaultPassword.trim() : '';
 
     rows.forEach((row, idx) => {
       const fullName = row.fullName.trim();
@@ -422,10 +422,6 @@ export const storageService = {
 
       let baseUname = row.username ? normalizeUsername(row.username) : '';
       if (!baseUname) {
-        const parts = normalizeUsername(fullName.replace(/\s+/g, ' '))
-          .split(/[^a-z0-9]+/)
-          .filter(Boolean);
-        // Generate compact username: last word + initials + class
         const rawWords = fullName
           .trim()
           .toLowerCase()
@@ -439,7 +435,7 @@ export const storageService = {
           .slice(0, -1)
           .map((w) => w[0])
           .join('');
-        baseUname = normalizeUsername(`${given}${initials}_${className}`) || parts.join('') || `hs${idx + 1}`;
+        baseUname = normalizeUsername(`${given}${initials}_${className}`) || `hs${idx + 1}`;
       }
 
       let candidate = baseUname;
@@ -455,7 +451,7 @@ export const storageService = {
       }
 
       existingUsernames.add(candidate);
-      const password = row.password?.trim() || generateRandomPassword(6);
+      const password = row.password?.trim() || sharedPwd || generateRandomPassword(6);
 
       created.push({
         id: `usr_st_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
@@ -477,33 +473,65 @@ export const storageService = {
     return { data: next, created, skipped };
   },
 
-  toggleLockStudent(data: AppStorageData, userId: string): AppStorageData {
-    const accounts = data.accounts.map((a) =>
-      a.id === userId && a.role === 'student'
-        ? { ...a, locked: !a.locked, updatedAt: new Date().toISOString() }
-        : a,
-    );
+  toggleLockStudent(data: AppStorageData, userId: string): { data: AppStorageData; account?: UserAccount } {
+    let updated: UserAccount | undefined;
+    const accounts = data.accounts.map((a) => {
+      if (a.id === userId && a.role === 'student') {
+        updated = { ...a, locked: !a.locked, updatedAt: new Date().toISOString() };
+        return updated;
+      }
+      return a;
+    });
     const next: AppStorageData = { ...data, accounts };
     this.save(next);
-    return next;
+    return { data: next, account: updated };
   },
 
-  resetStudentPassword(data: AppStorageData, userId: string, newPassword: string): AppStorageData {
-    const accounts = data.accounts.map((a) =>
-      a.id === userId && a.role === 'student'
-        ? { ...a, password: newPassword.trim(), updatedAt: new Date().toISOString() }
-        : a,
-    );
+  resetStudentPassword(
+    data: AppStorageData,
+    userId: string,
+    newPassword: string,
+  ): { data: AppStorageData; account?: UserAccount } {
+    let updated: UserAccount | undefined;
+    const accounts = data.accounts.map((a) => {
+      if (a.id === userId && a.role === 'student') {
+        updated = { ...a, password: newPassword.trim(), updatedAt: new Date().toISOString() };
+        return updated;
+      }
+      return a;
+    });
     const next: AppStorageData = { ...data, accounts };
     this.save(next);
-    return next;
+    return { data: next, account: updated };
   },
 
-  deleteStudentAccount(data: AppStorageData, userId: string): AppStorageData {
+  deleteStudentAccount(
+    data: AppStorageData,
+    userId: string,
+    deleteRelatedData: boolean,
+  ): { data: AppStorageData; removedAttemptIds: string[] } {
     const accounts = data.accounts.filter((a) => !(a.id === userId && a.role === 'student'));
-    const next: AppStorageData = { ...data, accounts };
+    let attempts = data.attempts;
+    const removedAttemptIds: string[] = [];
+
+    if (deleteRelatedData) {
+      data.attempts.forEach((att) => {
+        if (att.studentId === userId) removedAttemptIds.push(att.id);
+      });
+      attempts = data.attempts.filter((att) => att.studentId !== userId);
+    }
+
+    const { [userId]: _removedPersonal, ...restPersonal } = data.personalByUser;
+    void _removedPersonal;
+
+    const next: AppStorageData = {
+      ...data,
+      accounts,
+      attempts,
+      personalByUser: deleteRelatedData ? restPersonal : data.personalByUser,
+    };
     this.save(next);
-    return next;
+    return { data: next, removedAttemptIds };
   },
 
   toggleBookmark(data: AppStorageData, userId: string, lessonId: string): AppStorageData {
@@ -707,7 +735,7 @@ export const storageService = {
       if (!candidate || typeof candidate !== 'object') {
         return { ok: false, error: 'Định dạng tệp sao lưu không hợp lệ.' };
       }
-      const normalized = normalizeStorageData(candidate);
+      const normalized = cleanupAndNormalizeStorage(candidate);
       this.save(normalized);
       return { ok: true, data: normalized };
     } catch {

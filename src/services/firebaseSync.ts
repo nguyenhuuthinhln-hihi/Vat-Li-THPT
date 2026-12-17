@@ -1,22 +1,33 @@
 import { deleteApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import {
+  collection,
+  deleteDoc,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   onSnapshot,
   setDoc,
+  writeBatch,
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type { FirebaseConfig, SharedAppData } from '../types';
+import type { Exam, ExamAttempt, FirebaseConfig, SharedAppData, UserAccount } from '../types';
+import { isLegacyMockAccount, isLegacyMockAttempt } from './storage';
 
 const FIREBASE_CONFIG_KEY = 'vatli_thpt_firebase_config_v1';
-const COLLECTION_NAME = 'vatli_thpt_shared';
-const DOC_ID = 'school_workspace_v1';
+const USERS_COLLECTION = 'users';
+const SUBMISSIONS_COLLECTION = 'submissions';
+const EXAMS_COLLECTION = 'vatli_thpt_shared';
+const EXAMS_DOC_ID = 'exams_config';
 
 let appInstance: FirebaseApp | null = null;
 let dbInstance: Firestore | null = null;
-let activeUnsub: Unsubscribe | null = null;
+let activeUnsubs: Unsubscribe[] = [];
+
+function sanitizeForFirestore<T>(data: T): T {
+  return JSON.parse(JSON.stringify(data)) as T;
+}
 
 /**
  * Hỗ trợ dán cả JSON thuần lẫn đoạn JS copy trực tiếp từ Firebase Console:
@@ -31,14 +42,12 @@ export function parseFirebaseConfigInput(
   }
 
   let jsonCandidate = trimmed;
-  // Extract object block {...} if user pasted full JS snippet
   const braceStart = trimmed.indexOf('{');
   const braceEnd = trimmed.lastIndexOf('}');
   if (braceStart !== -1 && braceEnd > braceStart) {
     jsonCandidate = trimmed.slice(braceStart, braceEnd + 1);
   }
 
-  // Try strict JSON first, then relax unquoted JS object keys & trailing commas
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonCandidate);
@@ -54,7 +63,8 @@ export function parseFirebaseConfigInput(
     } catch {
       return {
         ok: false,
-        error: 'Cú pháp Firebase Config không hợp lệ. Hãy sao chép đúng đối tượng { apiKey, authDomain, projectId, appId } từ Firebase Console.',
+        error:
+          'Cú pháp Firebase Config không hợp lệ. Hãy sao chép đúng đối tượng { apiKey, authDomain, projectId, appId } từ Firebase Console.',
       };
     }
   }
@@ -72,7 +82,8 @@ export function parseFirebaseConfigInput(
   if (!apiKey || !projectId || !appId) {
     return {
       ok: false,
-      error: 'Thiếu trường bắt buộc trong Firebase Config (cần có ít nhất: apiKey, projectId, appId).',
+      error:
+        'Thiếu trường bắt buộc trong Firebase Config (cần có ít nhất: apiKey, projectId, appId).',
     };
   }
 
@@ -114,10 +125,8 @@ export const firebaseSyncService = {
   },
 
   async disconnect(): Promise<void> {
-    if (activeUnsub) {
-      activeUnsub();
-      activeUnsub = null;
-    }
+    activeUnsubs.forEach((unsub) => unsub());
+    activeUnsubs = [];
     if (appInstance) {
       try {
         await deleteApp(appInstance);
@@ -132,7 +141,7 @@ export const firebaseSyncService = {
   async connect(
     config: FirebaseConfig,
     callbacks: {
-      onRemoteUpdate: (shared: SharedAppData) => void;
+      onRemoteUpdate: (shared: Partial<SharedAppData>) => void;
       onError: (message: string) => void;
     },
   ): Promise<{ ok: true; hasRemoteData: boolean } | { ok: false; error: string }> {
@@ -146,32 +155,97 @@ export const firebaseSyncService = {
       appInstance = initializeApp(config, 'vatli-sync');
       dbInstance = getFirestore(appInstance);
 
-      const docRef = doc(dbInstance, COLLECTION_NAME, DOC_ID);
-      const snap = await getDoc(docRef);
-      const hasRemoteData = snap.exists();
+      const usersCol = collection(dbInstance, USERS_COLLECTION);
+      const submissionsCol = collection(dbInstance, SUBMISSIONS_COLLECTION);
+      const examsDocRef = doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID);
+
+      // Initial check
+      const [usersSnap, examsSnap, subsSnap] = await Promise.all([
+        getDocs(usersCol),
+        getDoc(examsDocRef),
+        getDocs(submissionsCol),
+      ]);
+
+      const hasRemoteData = !usersSnap.empty || examsSnap.exists() || !subsSnap.empty;
 
       if (hasRemoteData) {
-        const remote = snap.data() as SharedAppData;
-        if (remote && Array.isArray(remote.accounts)) {
-          callbacks.onRemoteUpdate(remote);
-        }
+        const accounts = usersSnap.docs
+          .map((d) => d.data() as UserAccount)
+          .filter((u) => u && u.id && !isLegacyMockAccount(u));
+        const attempts = subsSnap.docs
+          .map((d) => d.data() as ExamAttempt)
+          .filter((a) => a && a.id && !isLegacyMockAttempt(a))
+          .sort((a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime());
+        const examsData = examsSnap.exists()
+          ? (examsSnap.data() as {
+              customExams?: Exam[];
+              examClassAssignments?: Record<string, string[]>;
+            })
+          : {};
+
+        callbacks.onRemoteUpdate({
+          accounts: accounts.length > 0 ? accounts : undefined,
+          customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
+          examClassAssignments: examsData.examClassAssignments,
+          attempts,
+          updatedAt: new Date().toISOString(),
+        });
       }
 
-      activeUnsub = onSnapshot(
-        docRef,
-        (snapshot) => {
-          if (snapshot.exists()) {
-            const remote = snapshot.data() as SharedAppData;
-            if (remote && Array.isArray(remote.accounts)) {
-              callbacks.onRemoteUpdate(remote);
-            }
+      // Real-time listener 1: collection `users`
+      const unsubUsers = onSnapshot(
+        usersCol,
+        (snap) => {
+          const accounts = snap.docs
+            .map((d) => d.data() as UserAccount)
+            .filter((u) => u && u.id && !isLegacyMockAccount(u));
+          if (accounts.length > 0) {
+            callbacks.onRemoteUpdate({
+              accounts,
+              updatedAt: new Date().toISOString(),
+            });
           }
         },
-        (err) => {
-          callbacks.onError(err.message || 'Mất kết nối đồng bộ thời gian thực với Firestore.');
-        },
+        (err) => callbacks.onError(err.message || 'Lỗi đồng bộ danh sách tài khoản (users).'),
       );
 
+      // Real-time listener 2: exams config
+      const unsubExams = onSnapshot(
+        examsDocRef,
+        (snap) => {
+          if (snap.exists()) {
+            const d = snap.data() as {
+              customExams?: Exam[];
+              examClassAssignments?: Record<string, string[]>;
+              updatedAt?: string;
+            };
+            callbacks.onRemoteUpdate({
+              customExams: Array.isArray(d.customExams) ? d.customExams : [],
+              examClassAssignments: d.examClassAssignments || {},
+              updatedAt: d.updatedAt || new Date().toISOString(),
+            });
+          }
+        },
+        (err) => callbacks.onError(err.message || 'Lỗi đồng bộ bộ đề thi.'),
+      );
+
+      // Real-time listener 3: collection `submissions`
+      const unsubSubs = onSnapshot(
+        submissionsCol,
+        (snap) => {
+          const attempts = snap.docs
+            .map((d) => d.data() as ExamAttempt)
+            .filter((a) => a && a.id && !isLegacyMockAttempt(a))
+            .sort((a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime());
+          callbacks.onRemoteUpdate({
+            attempts,
+            updatedAt: new Date().toISOString(),
+          });
+        },
+        (err) => callbacks.onError(err.message || 'Lỗi đồng bộ bài nộp (submissions).'),
+      );
+
+      activeUnsubs = [unsubUsers, unsubExams, unsubSubs];
       return { ok: true, hasRemoteData };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể kết nối tới Firebase Firestore.';
@@ -179,15 +253,133 @@ export const firebaseSyncService = {
     }
   },
 
+  /**
+   * Đồng bộ một tài khoản cụ thể lên collection `users/{userId}` (chỉ Giáo viên hoặc đổi mật khẩu cá nhân)
+   */
+  async upsertUser(account: UserAccount): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      await setDoc(doc(dbInstance, USERS_COLLECTION, account.id), sanitizeForFirestore(account));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Không thể đồng bộ tài khoản.' };
+    }
+  },
+
+  async upsertUsersBulk(accounts: UserAccount[]): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      const batch = writeBatch(dbInstance);
+      accounts
+        .filter((a) => !isLegacyMockAccount(a))
+        .forEach((acc) => {
+          batch.set(doc(dbInstance!, USERS_COLLECTION, acc.id), sanitizeForFirestore(acc));
+        });
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Không thể đồng bộ danh sách tài khoản.' };
+    }
+  },
+
+  async deleteUser(
+    userId: string,
+    removedAttemptIds: string[] = [],
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      const batch = writeBatch(dbInstance);
+      batch.delete(doc(dbInstance, USERS_COLLECTION, userId));
+      removedAttemptIds.forEach((attId) => {
+        batch.delete(doc(dbInstance!, SUBMISSIONS_COLLECTION, attId));
+      });
+      await batch.commit();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Không thể xóa tài khoản trên Firestore.' };
+    }
+  },
+
+  /**
+   * Lưu 1 bài nộp vào collection riêng `submissions/{attemptId}` (Học sinh nộp bài hoặc Giáo viên chấm bài)
+   */
+  async upsertSubmission(attempt: ExamAttempt): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      await setDoc(
+        doc(dbInstance, SUBMISSIONS_COLLECTION, attempt.id),
+        sanitizeForFirestore(attempt),
+      );
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Không thể lưu bài nộp lên Firestore.' };
+    }
+  },
+
+  async pushExamsConfig(
+    customExams: Exam[],
+    examClassAssignments: Record<string, string[]>,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      await setDoc(
+        doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID),
+        sanitizeForFirestore({
+          customExams,
+          examClassAssignments,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Không thể đồng bộ bộ đề thi.' };
+    }
+  },
+
+  /**
+   * Giáo viên đẩy toàn bộ dữ liệu sạch (không mock) lên các collection chuẩn của Firestore
+   */
   async pushSharedData(shared: SharedAppData): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!dbInstance) {
       return { ok: false, error: 'Chưa kết nối Firebase Firestore.' };
     }
     try {
-      const docRef = doc(dbInstance, COLLECTION_NAME, DOC_ID);
-      // Firestore does not accept `undefined` values; strip via JSON roundtrip
-      const sanitized = JSON.parse(JSON.stringify(shared)) as SharedAppData;
-      await setDoc(docRef, sanitized, { merge: false });
+      const batch = writeBatch(dbInstance);
+
+      // Push users
+      shared.accounts
+        .filter((a) => !isLegacyMockAccount(a))
+        .forEach((acc) => {
+          batch.set(doc(dbInstance!, USERS_COLLECTION, acc.id), sanitizeForFirestore(acc));
+        });
+
+      // Push exams config
+      batch.set(
+        doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID),
+        sanitizeForFirestore({
+          customExams: shared.customExams,
+          examClassAssignments: shared.examClassAssignments,
+          updatedAt: new Date().toISOString(),
+        }),
+      );
+
+      // Push submissions
+      shared.attempts
+        .filter((a) => !isLegacyMockAttempt(a))
+        .forEach((att) => {
+          batch.set(doc(dbInstance!, SUBMISSIONS_COLLECTION, att.id), sanitizeForFirestore(att));
+        });
+
+      await batch.commit();
+
+      // Dọn luôn các bản ghi mẫu cũ nếu lỡ tồn tại trên Firestore từ phiên bản trước
+      await Promise.allSettled([
+        deleteDoc(doc(dbInstance, USERS_COLLECTION, 'usr_student_10a1')),
+        deleteDoc(doc(dbInstance, USERS_COLLECTION, 'usr_student_12a1')),
+        deleteDoc(doc(dbInstance, SUBMISSIONS_COLLECTION, 'att_seed_pending_12a1')),
+        deleteDoc(doc(dbInstance, SUBMISSIONS_COLLECTION, 'att_seed_graded_10a1')),
+      ]);
+
       return { ok: true };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể đẩy dữ liệu lên Firestore.';
@@ -196,16 +388,46 @@ export const firebaseSyncService = {
   },
 
   async pullSharedData(): Promise<
-    { ok: true; data: SharedAppData | null } | { ok: false; error: string }
+    { ok: true; data: Partial<SharedAppData> | null } | { ok: false; error: string }
   > {
     if (!dbInstance) {
       return { ok: false, error: 'Chưa kết nối Firebase Firestore.' };
     }
     try {
-      const docRef = doc(dbInstance, COLLECTION_NAME, DOC_ID);
-      const snap = await getDoc(docRef);
-      if (!snap.exists()) return { ok: true, data: null };
-      return { ok: true, data: snap.data() as SharedAppData };
+      const [usersSnap, examsSnap, subsSnap] = await Promise.all([
+        getDocs(collection(dbInstance, USERS_COLLECTION)),
+        getDoc(doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID)),
+        getDocs(collection(dbInstance, SUBMISSIONS_COLLECTION)),
+      ]);
+
+      if (usersSnap.empty && !examsSnap.exists() && subsSnap.empty) {
+        return { ok: true, data: null };
+      }
+
+      const accounts = usersSnap.docs
+        .map((d) => d.data() as UserAccount)
+        .filter((u) => u && u.id && !isLegacyMockAccount(u));
+      const attempts = subsSnap.docs
+        .map((d) => d.data() as ExamAttempt)
+        .filter((a) => a && a.id && !isLegacyMockAttempt(a))
+        .sort((a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime());
+      const examsData = examsSnap.exists()
+        ? (examsSnap.data() as {
+            customExams?: Exam[];
+            examClassAssignments?: Record<string, string[]>;
+          })
+        : {};
+
+      return {
+        ok: true,
+        data: {
+          accounts: accounts.length > 0 ? accounts : undefined,
+          customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
+          examClassAssignments: examsData.examClassAssignments,
+          attempts,
+          updatedAt: new Date().toISOString(),
+        },
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Không thể tải dữ liệu từ Firestore.';
       return { ok: false, error: msg };

@@ -606,7 +606,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 onClick={() => {
                   if (
                     window.confirm(
-                      'Đặt lại toàn bộ dữ liệu về mặc định (chỉ giữ tài khoản mẫu giaovien/hs10a1/hs12a1)?',
+                      'Đặt lại toàn bộ dữ liệu về mặc định (chỉ giữ lại tài khoản quản trị Giáo viên, xóa sạch tài khoản học sinh và bài nộp)?',
                     )
                   ) {
                     onResetAll();

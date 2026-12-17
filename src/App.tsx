@@ -165,24 +165,6 @@ export const App: React.FC = () => {
     };
   }, [connectToFirebase]);
 
-  // Helper to update shared data locally AND push to Firestore if connected
-  const commitSharedChange = useCallback(
-    (updater: (prev: AppStorageData) => AppStorageData) => {
-      setStorage((prev) => {
-        const next = updater(prev);
-        if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
-          void firebaseSyncService
-            .pushSharedData(storageService.extractSharedData(next))
-            .then((r) => {
-              if (r.ok) setLastSyncedAt(new Date().toISOString());
-            });
-        }
-        return next;
-      });
-    },
-    [],
-  );
-
   // Strict RBAC hash sync
   useEffect(() => {
     if (!currentUser) return;
@@ -229,6 +211,14 @@ export const App: React.FC = () => {
     return Array.from(set).sort();
   }, [storage.accounts]);
 
+  const attemptCountByStudent = useMemo(() => {
+    const map: Record<string, number> = {};
+    storage.attempts.forEach((att) => {
+      map[att.studentId] = (map[att.studentId] || 0) + 1;
+    });
+    return map;
+  }, [storage.attempts]);
+
   const pendingWrongCount = useMemo(
     () => personal.wrongBook.filter((w) => !w.mastered).length,
     [personal.wrongBook],
@@ -264,7 +254,9 @@ export const App: React.FC = () => {
     if (!res.ok) return { ok: false, error: res.error };
     setStorage(res.data);
     if (firebaseSyncService.isConnected()) {
-      void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+      void firebaseSyncService.upsertUser(res.account).then((r) => {
+        if (r.ok) setLastSyncedAt(new Date().toISOString());
+      });
     }
     return { ok: true };
   };
@@ -294,9 +286,15 @@ export const App: React.FC = () => {
       durationSeconds: params.durationSeconds,
       student: currentUser,
     });
-    commitSharedChange((prev) =>
+    setStorage((prev) =>
       storageService.recordAttempt(prev, currentUser.id, attempt, wrongQuestions, correctQuestionIds),
     );
+    // Học sinh nộp bài chỉ ghi vào collection `submissions`, không ghi đè collection `users`
+    if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
+      void firebaseSyncService.upsertSubmission(attempt).then((r) => {
+        if (r.ok) setLastSyncedAt(new Date().toISOString());
+      });
+    }
     setLastResult({ exam: activeSession.exam, attempt });
     setActiveSession(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -333,19 +331,33 @@ export const App: React.FC = () => {
   };
 
   // Teacher-Only Handlers
+  const syncExamsOnly = (next: AppStorageData) => {
+    if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
+      void firebaseSyncService
+        .pushExamsConfig(next.customExams, next.examClassAssignments)
+        .then((r) => {
+          if (r.ok) setLastSyncedAt(new Date().toISOString());
+        });
+    }
+  };
+
   const handleSaveCustomExam = (exam: Exam) => {
     if (currentUser?.role !== 'teacher') return;
-    commitSharedChange((prev) =>
-      storageService.saveCustomExam(prev, { ...exam, createdBy: currentUser.username }),
-    );
+    setStorage((prev) => {
+      const next = storageService.saveCustomExam(prev, { ...exam, createdBy: currentUser.username });
+      syncExamsOnly(next);
+      return next;
+    });
     setEditingExam(null);
   };
 
   const handleSaveAndStartExam = (exam: Exam) => {
     if (currentUser?.role !== 'teacher') return;
-    commitSharedChange((prev) =>
-      storageService.saveCustomExam(prev, { ...exam, createdBy: currentUser.username }),
-    );
+    setStorage((prev) => {
+      const next = storageService.saveCustomExam(prev, { ...exam, createdBy: currentUser.username });
+      syncExamsOnly(next);
+      return next;
+    });
     setEditingExam(null);
     setActiveTab('exams');
     handleStartExam(exam, 'practice');
@@ -353,7 +365,11 @@ export const App: React.FC = () => {
 
   const handleDeleteCustomExam = (examId: string) => {
     if (currentUser?.role !== 'teacher') return;
-    commitSharedChange((prev) => storageService.deleteCustomExam(prev, examId));
+    setStorage((prev) => {
+      const next = storageService.deleteCustomExam(prev, examId);
+      syncExamsOnly(next);
+      return next;
+    });
   };
 
   const handleEditCustomExam = (exam: Exam) => {
@@ -364,7 +380,11 @@ export const App: React.FC = () => {
 
   const handleUpdateExamClasses = (examId: string, classes: string[]) => {
     if (currentUser?.role !== 'teacher') return;
-    commitSharedChange((prev) => storageService.setExamAssignedClasses(prev, examId, classes));
+    setStorage((prev) => {
+      const next = storageService.setExamAssignedClasses(prev, examId, classes);
+      syncExamsOnly(next);
+      return next;
+    });
   };
 
   const handleCreateStudent = (input: {
@@ -378,26 +398,52 @@ export const App: React.FC = () => {
     if (!res.ok) return { ok: false, error: res.error };
     setStorage(res.data);
     if (firebaseSyncService.isConnected()) {
-      void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+      void firebaseSyncService.upsertUser(res.account).then((r) => {
+        if (r.ok) setLastSyncedAt(new Date().toISOString());
+      });
+    }
+    return { ok: true, account: res.account };
+  };
+
+  const handleUpdateStudent = (
+    userId: string,
+    input: { fullName: string; className: string; username: string },
+  ) => {
+    if (currentUser?.role !== 'teacher') return { ok: false, error: 'Không có quyền thực hiện.' };
+    const res = storageService.updateStudentAccount(storage, userId, input);
+    if (!res.ok) return { ok: false, error: res.error };
+    setStorage(res.data);
+    if (firebaseSyncService.isConnected()) {
+      void firebaseSyncService.upsertUser(res.account).then((r) => {
+        if (r.ok) setLastSyncedAt(new Date().toISOString());
+      });
     }
     return { ok: true, account: res.account };
   };
 
   const handleBulkCreateStudents = (
     rows: Array<{ fullName: string; className: string; username?: string; password?: string }>,
+    defaultPassword?: string,
   ) => {
     if (currentUser?.role !== 'teacher') return { created: [], skipped: [] };
-    const res = storageService.bulkCreateStudents(storage, rows);
+    const res = storageService.bulkCreateStudents(storage, rows, defaultPassword);
     setStorage(res.data);
-    if (firebaseSyncService.isConnected()) {
-      void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+    if (firebaseSyncService.isConnected() && res.created.length > 0) {
+      void firebaseSyncService.upsertUsersBulk(res.created).then((r) => {
+        if (r.ok) setLastSyncedAt(new Date().toISOString());
+      });
     }
     return { created: res.created, skipped: res.skipped };
   };
 
   const handleSaveGradedAttempt = (updated: ExamAttempt) => {
     if (currentUser?.role !== 'teacher') return;
-    commitSharedChange((prev) => storageService.updateAttempt(prev, updated));
+    setStorage((prev) => storageService.updateAttempt(prev, updated));
+    if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
+      void firebaseSyncService.upsertSubmission(updated).then((r) => {
+        if (r.ok) setLastSyncedAt(new Date().toISOString());
+      });
+    }
   };
 
   const handleExportBackup = () => {
@@ -579,17 +625,31 @@ export const App: React.FC = () => {
             {isTeacher && activeTab === 'students' && (
               <StudentManagerView
                 accounts={storage.accounts}
+                attemptCountByStudent={attemptCountByStudent}
                 onCreateStudent={handleCreateStudent}
+                onUpdateStudent={handleUpdateStudent}
                 onBulkCreateStudents={handleBulkCreateStudents}
-                onToggleLock={(uid) =>
-                  commitSharedChange((prev) => storageService.toggleLockStudent(prev, uid))
-                }
-                onResetPassword={(uid, pwd) =>
-                  commitSharedChange((prev) => storageService.resetStudentPassword(prev, uid, pwd))
-                }
-                onDeleteStudent={(uid) =>
-                  commitSharedChange((prev) => storageService.deleteStudentAccount(prev, uid))
-                }
+                onToggleLock={(uid) => {
+                  const res = storageService.toggleLockStudent(storage, uid);
+                  setStorage(res.data);
+                  if (res.account && firebaseSyncService.isConnected()) {
+                    void firebaseSyncService.upsertUser(res.account);
+                  }
+                }}
+                onResetPassword={(uid, pwd) => {
+                  const res = storageService.resetStudentPassword(storage, uid, pwd);
+                  setStorage(res.data);
+                  if (res.account && firebaseSyncService.isConnected()) {
+                    void firebaseSyncService.upsertUser(res.account);
+                  }
+                }}
+                onDeleteStudent={(uid, deleteRelated) => {
+                  const res = storageService.deleteStudentAccount(storage, uid, deleteRelated);
+                  setStorage(res.data);
+                  if (firebaseSyncService.isConnected()) {
+                    void firebaseSyncService.deleteUser(uid, res.removedAttemptIds);
+                  }
+                }}
               />
             )}
 
