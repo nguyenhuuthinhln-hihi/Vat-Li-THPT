@@ -8,13 +8,29 @@ import {
   CloudUpload,
   Copy,
   Database,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
   PlugZap,
+  Save,
+  Sparkles,
+  Trash2,
   Unplug,
 } from 'lucide-react';
-import type { FirebaseConfig, SyncConnectionState } from '../types';
+import type { FirebaseConfig, GeminiConfig, SyncConnectionState } from '../types';
 import { parseFirebaseConfigInput } from '../services/firebaseSync';
+import {
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_MODEL_OPTIONS,
+  geminiAiService,
+} from '../services/geminiAi';
 
 interface SyncSettingsViewProps {
+  geminiConfig: GeminiConfig;
+  onSaveGeminiConfig: (config: GeminiConfig) => void;
+  onClearGeminiConfig: () => void;
   syncState: SyncConnectionState;
   syncError: string;
   savedConfig: FirebaseConfig | null;
@@ -35,6 +51,9 @@ service cloud.firestore {
 }`;
 
 export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
+  geminiConfig,
+  onSaveGeminiConfig,
+  onClearGeminiConfig,
   syncState,
   syncError,
   savedConfig,
@@ -44,11 +63,51 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
   onPullFromCloud,
   onDisconnectFirebase,
 }) => {
+  // Gemini AI state
+  const [aiKey, setAiKey] = useState(geminiConfig.apiKey);
+  const [aiModel, setAiModel] = useState(geminiConfig.model || DEFAULT_GEMINI_MODEL);
+  const [showAiKey, setShowAiKey] = useState(false);
+  const [aiTesting, setAiTesting] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Firebase state
   const [configText, setConfigText] = useState<string>(() =>
     savedConfig ? JSON.stringify(savedConfig, null, 2) : '',
   );
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const handleSaveAi = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiKey.trim()) {
+      setAiFeedback({ type: 'err', text: 'Vui lòng nhập Gemini API Key trước khi lưu.' });
+      return;
+    }
+    onSaveGeminiConfig({ apiKey: aiKey.trim(), model: aiModel.trim() || DEFAULT_GEMINI_MODEL });
+    setAiFeedback({
+      type: 'ok',
+      text: `Đã lưu Gemini API Key & Model (${aiModel}) vào trình duyệt thành công!`,
+    });
+  };
+
+  const handleTestAi = async () => {
+    if (!aiKey.trim()) {
+      setAiFeedback({ type: 'err', text: 'Hãy dán Gemini API Key trước khi kiểm tra kết nối.' });
+      return;
+    }
+    setAiTesting(true);
+    setAiFeedback(null);
+    const res = await geminiAiService.testConnection({
+      apiKey: aiKey.trim(),
+      model: aiModel.trim() || DEFAULT_GEMINI_MODEL,
+    });
+    setAiTesting(false);
+    if (res.ok) {
+      setAiFeedback({ type: 'ok', text: `Kết nối Gemini thành công! Phản hồi: "${res.reply}"` });
+    } else {
+      setAiFeedback({ type: 'err', text: res.error });
+    }
+  };
 
   const handleConnect = async () => {
     setFeedback(null);
@@ -64,7 +123,7 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
       setConfigText(JSON.stringify(parsed.config, null, 2));
       setFeedback({
         type: 'ok',
-        text: `Kết nối thành công tới dự án Firebase "${parsed.config.projectId}"! Dữ liệu tài khoản, đề thi và bài nộp sẽ đồng bộ thời gian thực.`,
+        text: `Kết nối thành công tới dự án Firebase "${parsed.config.projectId}"!`,
       });
     } else {
       setFeedback({ type: 'err', text: res.error || 'Kết nối Firebase thất bại.' });
@@ -78,7 +137,7 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
     setBusy(false);
     setFeedback(
       res.ok
-        ? { type: 'ok', text: 'Đã đẩy toàn bộ tài khoản, đề thi và bài nộp từ máy này lên Firestore!' }
+        ? { type: 'ok', text: 'Đã đẩy toàn bộ tài khoản, đề thi và bài nộp lên Firestore!' }
         : { type: 'err', text: res.error || 'Đẩy dữ liệu lên Cloud thất bại.' },
     );
   };
@@ -96,14 +155,14 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
   };
 
   const handleDisconnect = async () => {
-    if (!window.confirm('Ngắt kết nối Firebase và quay về chế độ chỉ lưu trên trình duyệt (localStorage)?')) {
+    if (!window.confirm('Ngắt kết nối Firebase và quay về chế độ lưu cục bộ (localStorage)?')) {
       return;
     }
     setBusy(true);
     await onDisconnectFirebase();
     setBusy(false);
     setConfigText('');
-    setFeedback({ type: 'ok', text: 'Đã ngắt kết nối Firebase. Ứng dụng đang chạy cục bộ bằng localStorage.' });
+    setFeedback({ type: 'ok', text: 'Đã ngắt kết nối Firebase.' });
   };
 
   const copyRules = () => {
@@ -113,183 +172,311 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-          Cài đặt đồng bộ nhiều thiết bị (Firebase Firestore)
+          Cài đặt Trợ lý AI &amp; Đồng bộ Cloud
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Mặc định ứng dụng chạy ngay bằng <code>localStorage</code> cục bộ. Khi dán Firebase Config bên dưới, tài khoản học sinh, đề thi giao theo lớp và bài nộp sẽ tự đồng bộ thời gian thực giữa máy Giáo viên và điện thoại/máy tính Học sinh.
+          Cấu hình Google Gemini API cho tính năng tạo đề / chấm bài / gia sư AI và kết nối Firebase Firestore để đồng bộ nhiều thiết bị.
         </p>
       </div>
 
-      {/* Connection Status Card */}
-      <div
-        className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 ${
-          syncState === 'connected'
-            ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10'
-            : syncState === 'error'
-              ? 'border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10'
-              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
-        }`}
-      >
-        <div className="flex items-start gap-3">
-          <div
-            className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
-              syncState === 'connected'
-                ? 'bg-emerald-600 text-white'
-                : syncState === 'error'
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            {syncState === 'connected' ? (
-              <Cloud className="w-5 h-5" />
-            ) : syncState === 'error' ? (
-              <AlertTriangle className="w-5 h-5" />
-            ) : (
-              <CloudOff className="w-5 h-5" />
-            )}
-          </div>
-          <div>
-            <div className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-              {syncState === 'connected'
-                ? `Đang đồng bộ trực tuyến · Project: ${savedConfig?.projectId}`
-                : syncState === 'connecting'
-                  ? 'Đang kết nối tới Firebase Firestore...'
-                  : syncState === 'error'
-                    ? 'Lỗi kết nối Firebase Firestore'
-                    : 'Đang chạy cục bộ (localStorage)'}
+      {/* SECTION 1: GOOGLE GEMINI AI SETTINGS */}
+      <section className="rounded-3xl border border-indigo-200/80 dark:border-indigo-500/30 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs space-y-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
             </div>
-            <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              {syncState === 'connected'
-                ? lastSyncedAt
-                  ? `Lần đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleString('vi-VN')}`
-                  : 'Đang lắng nghe thay đổi theo thời gian thực (onSnapshot).'
-                : syncState === 'error'
-                  ? syncError
-                  : 'Mọi thay đổi hiện chỉ lưu trên trình duyệt này. Kết nối Firebase miễn phí (Spark Plan) để dùng cho cả lớp.'}
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                  1. Cấu hình Trợ lý AI Vật lí (Google Gemini API)
+                </h2>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    geminiConfig.apiKey
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300'
+                  }`}
+                >
+                  {geminiConfig.apiKey ? `Đã cấu hình (${geminiConfig.model})` : 'Chưa nhập API Key'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                API Key được lưu an toàn trong trình duyệt (không hardcode trong mã nguồn), gọi trực tiếp REST API của Google Gemini.
+              </p>
             </div>
           </div>
-        </div>
 
-        {syncState === 'connected' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handlePush}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              <CloudUpload className="w-4 h-4" />
-              Đẩy dữ liệu lên Cloud
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handlePull}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-50"
-            >
-              <CloudDownload className="w-4 h-4" />
-              Tải từ Cloud
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleDisconnect}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
-            >
-              <Unplug className="w-4 h-4" />
-              Ngắt kết nối
-            </button>
-          </div>
-        )}
-      </div>
-
-      {feedback && (
-        <div
-          className={`p-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 ${
-            feedback.type === 'ok'
-              ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
-              : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
-          }`}
-        >
-          {feedback.type === 'ok' ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
-
-      {/* Config Input + Setup Guide */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Database className="w-4 h-4 text-indigo-500" />
-            Dán Firebase Config JSON
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Hỗ trợ cả định dạng JSON chuẩn lẫn đoạn <code>const firebaseConfig = &#123; ... &#125;;</code> sao chép trực tiếp từ Firebase Console.
-          </p>
-
-          <textarea
-            rows={11}
-            value={configText}
-            onChange={(e) => setConfigText(e.target.value)}
-            placeholder={`{\n  "apiKey": "AIzaSy...",\n  "authDomain": "vat-li-thpt.firebaseapp.com",\n  "projectId": "vat-li-thpt",\n  "storageBucket": "vat-li-thpt.firebasestorage.app",\n  "messagingSenderId": "123456789",\n  "appId": "1:123456789:web:abcdef"\n}`}
-            className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs leading-relaxed"
-          />
-
-          <button
-            type="button"
-            disabled={busy || !configText.trim()}
-            onClick={handleConnect}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-40 cursor-pointer"
+          <a
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-bold hover:underline"
           >
-            <PlugZap className="w-4 h-4" />
-            {busy ? 'Đang kết nối...' : 'Kết nối & Bật đồng bộ thời gian thực'}
-          </button>
+            Lấy API Key miễn phí tại Google AI Studio
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
         </div>
 
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
-          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-            Hướng dẫn bật Firebase miễn phí (2 phút)
-          </h2>
-          <ol className="space-y-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 list-decimal list-inside leading-relaxed">
-            <li>
-              Truy cập <strong>console.firebase.google.com</strong> → tạo Project miễn phí (gói Spark).
-            </li>
-            <li>
-              Vào <strong>Build → Firestore Database → Create database</strong> (chọn vùng Singapore <code>asia-southeast1</code>).
-            </li>
-            <li>
-              Vào tab <strong>Rules</strong> của Firestore, dán đoạn luật bên dưới và bấm <strong>Publish</strong>.
-            </li>
-            <li>
-              Vào <strong>Project Settings → Your apps → Add Web App (&lt;/&gt;)</strong>, copy đoạn <code>firebaseConfig</code> và dán vào khung bên trái.
-            </li>
-          </ol>
-
-          <div className="rounded-xl bg-slate-900 text-slate-100 p-3.5 space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <span className="font-mono">Firestore Rules</span>
+        <form onSubmit={handleSaveAi} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-6">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              Gemini API Key
+            </label>
+            <div className="relative">
+              <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type={showAiKey ? 'text' : 'password'}
+                value={aiKey}
+                onChange={(e) => setAiKey(e.target.value)}
+                placeholder="Dán API Key (bắt đầu bằng AIza...)"
+                className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs sm:text-sm"
+              />
               <button
                 type="button"
-                onClick={copyRules}
-                className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer"
+                onClick={() => setShowAiKey((v) => !v)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
-                <Copy className="w-3.5 h-3.5" />
-                Sao chép
+                {showAiKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
-            <pre className="text-[11px] font-mono overflow-x-auto leading-relaxed">
-              {FIRESTORE_RULES_SNIPPET}
-            </pre>
+          </div>
+
+          <div className="md:col-span-6">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+              Model Gemini mặc định
+            </label>
+            <select
+              value={aiModel}
+              onChange={(e) => setAiModel(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm font-medium"
+            >
+              {GEMINI_MODEL_OPTIONS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="md:col-span-12 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                Lưu cấu hình AI
+              </button>
+              <button
+                type="button"
+                disabled={aiTesting || !aiKey.trim()}
+                onClick={handleTestAi}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold disabled:opacity-40 cursor-pointer"
+              >
+                {aiTesting && <Loader2 className="w-4 h-4 animate-spin" />}
+                Kiểm tra kết nối API Key
+              </button>
+            </div>
+
+            {geminiConfig.apiKey && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClearGeminiConfig();
+                  setAiKey('');
+                  setAiFeedback({ type: 'ok', text: 'Đã xóa Gemini API Key khỏi trình duyệt.' });
+                }}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Xóa API Key
+              </button>
+            )}
+          </div>
+        </form>
+
+        {aiFeedback && (
+          <div
+            className={`p-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-start gap-2 ${
+              aiFeedback.type === 'ok'
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
+            }`}
+          >
+            {aiFeedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            )}
+            <span>{aiFeedback.text}</span>
+          </div>
+        )}
+      </section>
+
+      {/* SECTION 2: FIREBASE FIRESTORE SYNC */}
+      <section className="space-y-5">
+        <div
+          className={`rounded-2xl border p-5 flex flex-wrap items-center justify-between gap-4 ${
+            syncState === 'connected'
+              ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10'
+              : syncState === 'error'
+                ? 'border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+          }`}
+        >
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                syncState === 'connected'
+                  ? 'bg-emerald-600 text-white'
+                  : syncState === 'error'
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {syncState === 'connected' ? (
+                <Cloud className="w-5 h-5" />
+              ) : syncState === 'error' ? (
+                <AlertTriangle className="w-5 h-5" />
+              ) : (
+                <CloudOff className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <div className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                {syncState === 'connected'
+                  ? `2. Đồng bộ Firebase Firestore · Project: ${savedConfig?.projectId}`
+                  : syncState === 'connecting'
+                    ? '2. Đang kết nối tới Firebase Firestore...'
+                    : syncState === 'error'
+                      ? '2. Lỗi kết nối Firebase Firestore'
+                      : '2. Đồng bộ nhiều thiết bị — Đang chạy cục bộ (localStorage)'}
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                {syncState === 'connected'
+                  ? lastSyncedAt
+                    ? `Lần đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleString('vi-VN')}`
+                    : 'Đang lắng nghe thay đổi theo thời gian thực (onSnapshot).'
+                  : syncState === 'error'
+                    ? syncError
+                    : 'Kết nối Firebase Firestore miễn phí để đồng bộ tài khoản, đề thi và bài nộp giữa nhiều máy.'}
+              </div>
+            </div>
+          </div>
+
+          {syncState === 'connected' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handlePush}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <CloudUpload className="w-4 h-4" />
+                Đẩy lên Cloud
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handlePull}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <CloudDownload className="w-4 h-4" />
+                Tải từ Cloud
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleDisconnect}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
+              >
+                <Unplug className="w-4 h-4" />
+                Ngắt kết nối
+              </button>
+            </div>
+          )}
+        </div>
+
+        {feedback && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 ${
+              feedback.type === 'ok'
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
+                : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
+            }`}
+          >
+            {feedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Database className="w-4 h-4 text-indigo-500" />
+              Dán Firebase Config JSON
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Hỗ trợ cả JSON chuẩn lẫn đoạn <code>const firebaseConfig = &#123; ... &#125;;</code> copy từ Firebase Console.
+            </p>
+
+            <textarea
+              rows={9}
+              value={configText}
+              onChange={(e) => setConfigText(e.target.value)}
+              placeholder={`{\n  "apiKey": "AIzaSy...",\n  "authDomain": "vat-li-thpt.firebaseapp.com",\n  "projectId": "vat-li-thpt",\n  "appId": "1:123456789:web:abcdef"\n}`}
+              className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs leading-relaxed"
+            />
+
+            <button
+              type="button"
+              disabled={busy || !configText.trim()}
+              onClick={handleConnect}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-40 cursor-pointer"
+            >
+              <PlugZap className="w-4 h-4" />
+              {busy ? 'Đang kết nối...' : 'Kết nối & Bật đồng bộ thời gian thực'}
+            </button>
+          </div>
+
+          <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+              Hướng dẫn bật Firebase miễn phí
+            </h2>
+            <ol className="space-y-2 text-xs sm:text-sm text-slate-600 dark:text-slate-300 list-decimal list-inside leading-relaxed">
+              <li>Mở <strong>console.firebase.google.com</strong> → tạo Project gói Spark miễn phí.</li>
+              <li>Vào <strong>Build → Firestore Database → Create database</strong>.</li>
+              <li>Vào tab <strong>Rules</strong>, dán đoạn luật dưới đây và bấm <strong>Publish</strong>.</li>
+              <li>Vào <strong>Project Settings → Web App (&lt;/&gt;)</strong> copy <code>firebaseConfig</code> dán vào khung bên trái.</li>
+            </ol>
+
+            <div className="rounded-xl bg-slate-900 text-slate-100 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span className="font-mono">Firestore Rules</span>
+                <button
+                  type="button"
+                  onClick={copyRules}
+                  className="inline-flex items-center gap-1 text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  Sao chép
+                </button>
+              </div>
+              <pre className="text-[11px] font-mono overflow-x-auto leading-relaxed">
+                {FIRESTORE_RULES_SNIPPET}
+              </pre>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 };

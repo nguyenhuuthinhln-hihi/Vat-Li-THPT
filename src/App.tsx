@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiSettingsModal } from './components/AiSettingsModal';
+import { AiTutorWidget } from './components/AiTutorWidget';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DashboardView } from './components/DashboardView';
 import { ExamBuilderView } from './components/ExamBuilderView';
@@ -15,8 +17,10 @@ import { WrongBookView } from './components/WrongBookView';
 import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
 import { firebaseSyncService } from './services/firebaseSync';
+import { geminiConfigStorage } from './services/geminiAi';
 import { storageService } from './services/storage';
 import type {
+  AiExplainRequest,
   AnswerMap,
   AppStorageData,
   AppTab,
@@ -24,6 +28,7 @@ import type {
   ExamAttempt,
   ExamMode,
   FirebaseConfig,
+  GeminiConfig,
   Question,
   SyncConnectionState,
   UserRole,
@@ -58,6 +63,13 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
+
+  // Gemini AI Config & Tutor State
+  const [geminiConfig, setGeminiConfig] = useState<GeminiConfig>(() =>
+    geminiConfigStorage.load(),
+  );
+  const [showAiSettings, setShowAiSettings] = useState(false);
+  const [pendingExplain, setPendingExplain] = useState<AiExplainRequest | null>(null);
 
   // Firebase Cloud Sync State
   const [savedFirebaseConfig, setSavedFirebaseConfig] = useState<FirebaseConfig | null>(() =>
@@ -466,6 +478,7 @@ export const App: React.FC = () => {
             attempt={lastResult.attempt}
             onRetry={() => handleStartExam(lastResult.exam, lastResult.attempt.mode)}
             onReviewWrong={handlePracticeWrongQuestions}
+            onAskAiExplain={(req) => setPendingExplain(req)}
             onBackToHub={() => handleNavigate('exams')}
           />
         ) : (
@@ -525,6 +538,7 @@ export const App: React.FC = () => {
               <WrongBookView
                 entries={personal.wrongBook}
                 onPracticeWrong={handlePracticeWrongQuestions}
+                onAskAiExplain={(req) => setPendingExplain(req)}
                 onToggleMastered={(qid) =>
                   setStorage((prev) =>
                     storageService.toggleWrongMastered(prev, currentUser.id, qid),
@@ -543,6 +557,8 @@ export const App: React.FC = () => {
               <ExamBuilderView
                 editingExam={editingExam}
                 availableClasses={availableClasses}
+                geminiConfig={geminiConfig}
+                onOpenAiSettings={() => setShowAiSettings(true)}
                 onSaveExam={handleSaveCustomExam}
                 onSaveAndStart={handleSaveAndStartExam}
                 onClearEditing={() => setEditingExam(null)}
@@ -554,6 +570,8 @@ export const App: React.FC = () => {
                 attempts={storage.attempts}
                 allExams={allExamsCombined}
                 currentTeacher={currentUser}
+                geminiConfig={geminiConfig}
+                onOpenAiSettings={() => setShowAiSettings(true)}
                 onSaveGradedAttempt={handleSaveGradedAttempt}
               />
             )}
@@ -577,6 +595,9 @@ export const App: React.FC = () => {
 
             {isTeacher && activeTab === 'sync' && (
               <SyncSettingsView
+                geminiConfig={geminiConfig}
+                onSaveGeminiConfig={(cfg) => setGeminiConfig(geminiConfigStorage.save(cfg))}
+                onClearGeminiConfig={() => setGeminiConfig(geminiConfigStorage.clear())}
                 syncState={syncState}
                 syncError={syncError}
                 savedConfig={savedFirebaseConfig}
@@ -612,8 +633,25 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="hidden md:block border-t border-slate-200/80 dark:border-slate-800/80 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
-        Vật lí THPT · Hệ thống Giáo viên – Học sinh chuẩn GDPT mới · Hiển thị công thức bằng KaTeX
+        Vật lí THPT · Hệ thống Giáo viên – Học sinh chuẩn GDPT mới · Hiển thị công thức bằng KaTeX &amp; Trợ lý AI Gemini
       </footer>
+
+      <AiTutorWidget
+        currentUser={currentUser}
+        geminiConfig={geminiConfig}
+        pendingExplain={pendingExplain}
+        onConsumeExplain={() => setPendingExplain(null)}
+        onOpenAiSettings={() => setShowAiSettings(true)}
+      />
+
+      {showAiSettings && (
+        <AiSettingsModal
+          config={geminiConfig}
+          onSave={(cfg) => setGeminiConfig(geminiConfigStorage.save(cfg))}
+          onClear={() => setGeminiConfig(geminiConfigStorage.clear())}
+          onClose={() => setShowAiSettings(false)}
+        />
+      )}
 
       {showChangePassword && (
         <ChangePasswordModal

@@ -43,7 +43,7 @@ const TEACHER_NAV_ITEMS: NavItem[] = [
   { id: 'builder', label: 'Tạo & Up đề', shortLabel: 'Tạo đề', icon: FilePlus2 },
   { id: 'grading', label: 'Chấm bài', shortLabel: 'Chấm bài', icon: ClipboardCheck },
   { id: 'students', label: 'Học sinh', shortLabel: 'Học sinh', icon: Users },
-  { id: 'sync', label: 'Đồng bộ', shortLabel: 'Đồng bộ', icon: Cloud },
+  { id: 'sync', label: 'AI & Đồng bộ', shortLabel: 'AI & Sync', icon: Cloud },
 ];
 
 const STUDENT_NAV_ITEMS: NavItem[] = [

@@ -8,10 +8,11 @@ import {
   MessageSquareText,
   PenLine,
   RotateCcw,
+  Sparkles,
   Target,
   XCircle,
 } from 'lucide-react';
-import type { Exam, ExamAttempt, Question, TrueFalseAnswer } from '../types';
+import type { AiExplainRequest, Exam, ExamAttempt, Question, TrueFalseAnswer } from '../types';
 import { formatDuration } from '../utils/scoring';
 import { MathText } from './MathText';
 
@@ -20,7 +21,44 @@ interface ExamResultViewProps {
   attempt: ExamAttempt;
   onRetry: () => void;
   onReviewWrong: (wrongQuestions: Question[]) => void;
+  onAskAiExplain: (req: AiExplainRequest) => void;
   onBackToHub: () => void;
+}
+
+function formatAnswersForAi(
+  q: Question,
+  userAnswer: unknown,
+): { userAnswerText: string; correctAnswerText: string } {
+  const letters = ['A', 'B', 'C', 'D'];
+  if (q.type === 'single_choice') {
+    const userText =
+      typeof userAnswer === 'number' && q.options[userAnswer] !== undefined
+        ? `${letters[userAnswer]}. ${q.options[userAnswer]}`
+        : '(Chưa chọn đáp án)';
+    const correctText = `${letters[q.correctIndex]}. ${q.options[q.correctIndex]}`;
+    return { userAnswerText: userText, correctAnswerText: correctText };
+  }
+  if (q.type === 'true_false') {
+    const tf = (userAnswer as TrueFalseAnswer | undefined) || {};
+    const userText = q.statements
+      .map((s) => `${s.id}) ${tf[s.id] === undefined ? 'Chưa chọn' : tf[s.id] ? 'Đúng' : 'Sai'}`)
+      .join('; ');
+    const correctText = q.statements
+      .map((s) => `${s.id}) ${s.isTrue ? 'Đúng' : 'Sai'}`)
+      .join('; ');
+    return { userAnswerText: userText, correctAnswerText: correctText };
+  }
+  if (q.type === 'short_answer') {
+    const userText =
+      typeof userAnswer === 'string' && userAnswer.trim() ? userAnswer.trim() : '(Bỏ trống)';
+    const correctText = `${q.correctValue}${q.unit ? ` ${q.unit}` : ''}`;
+    return { userAnswerText: userText, correctAnswerText: correctText };
+  }
+  return {
+    userAnswerText:
+      typeof userAnswer === 'string' && userAnswer.trim() ? userAnswer.trim() : '(Bỏ trống)',
+    correctAnswerText: q.sampleAnswer || q.explanation,
+  };
 }
 
 export const ExamResultView: React.FC<ExamResultViewProps> = ({
@@ -28,6 +66,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
   attempt,
   onRetry,
   onReviewWrong,
+  onAskAiExplain,
   onBackToHub,
 }) => {
   const [filter, setFilter] = useState<'all' | 'wrong' | 'correct'>('all');
@@ -312,6 +351,26 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                         </span>
                       )}
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const { userAnswerText, correctAnswerText } = formatAnswersForAi(
+                          q,
+                          res.userAnswer,
+                        );
+                        onAskAiExplain({
+                          question: q,
+                          userAnswerText,
+                          correctAnswerText,
+                          sourceLabel: `Câu ${idx + 1}`,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-95 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Hỏi AI giải thích câu này
+                    </button>
                   </div>
 
                   <div className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-slate-100 leading-relaxed">

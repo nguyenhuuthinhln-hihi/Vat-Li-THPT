@@ -5,9 +5,12 @@ import {
   Download,
   FileCode2,
   FileText,
+  KeyRound,
+  Loader2,
   Play,
   Plus,
   Save,
+  Settings,
   Sparkles,
   Trash2,
   Upload,
@@ -16,11 +19,13 @@ import {
 } from 'lucide-react';
 import type {
   Exam,
+  GeminiConfig,
   Grade,
   Question,
   QuestionType,
   TrueFalseStatement,
 } from '../types';
+import { geminiAiService } from '../services/geminiAi';
 import {
   parseExamJsonFile,
   parseExamText,
@@ -32,12 +37,14 @@ import { MathText } from './MathText';
 interface ExamBuilderViewProps {
   editingExam: Exam | null;
   availableClasses: string[];
+  geminiConfig: GeminiConfig;
+  onOpenAiSettings: () => void;
   onSaveExam: (exam: Exam) => void;
   onSaveAndStart: (exam: Exam) => void;
   onClearEditing: () => void;
 }
 
-type BuilderTab = 'smart' | 'upload' | 'manual';
+type BuilderTab = 'smart' | 'upload' | 'manual' | 'ai';
 
 const LATEX_SNIPPETS = [
   { label: 'Phân số', code: '$\\frac{a}{b}$' },
@@ -63,6 +70,8 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain;
 export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   editingExam,
   availableClasses,
+  geminiConfig,
+  onOpenAiSettings,
   onSaveExam,
   onSaveAndStart,
   onClearEditing,
@@ -106,6 +115,73 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   const [mEssayPoints, setMEssayPoints] = useState('2');
   const [mEssaySample, setMEssaySample] = useState('');
   const [mExplanation, setMExplanation] = useState('');
+
+  // AI Question Generator state
+  const [aiTopic, setAiTopic] = useState('Dao động điều hòa và con lắc lò xo');
+  const [aiGrade, setAiGrade] = useState<Grade>(11);
+  const [aiCount, setAiCount] = useState(4);
+  const [aiDifficulty, setAiDifficulty] = useState('Tổng hợp (Nhận biết, Thông hiểu, Vận dụng)');
+  const [aiSelectedTypes, setAiSelectedTypes] = useState<QuestionType[]>([
+    'single_choice',
+    'true_false',
+    'short_answer',
+  ]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiGeneratedPreview, setAiGeneratedPreview] = useState<Question[]>([]);
+
+  const toggleAiType = (t: QuestionType) => {
+    setAiSelectedTypes((prev) =>
+      prev.includes(t) ? (prev.length > 1 ? prev.filter((x) => x !== t) : prev) : [...prev, t],
+    );
+  };
+
+  const handleGenerateWithAi = async () => {
+    setAiError('');
+    if (!geminiConfig.apiKey.trim()) {
+      setAiError('Chưa nhập Gemini API Key. Hãy bấm "Cài đặt Gemini API Key" để cấu hình.');
+      return;
+    }
+    if (!aiTopic.trim()) {
+      setAiError('Vui lòng nhập chủ đề hoặc nội dung kiến thức muốn tạo câu hỏi.');
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const generated = await geminiAiService.generateQuestions(geminiConfig, {
+        topic: aiTopic.trim(),
+        grade: aiGrade,
+        count: aiCount,
+        difficulty: aiDifficulty,
+        types: aiSelectedTypes,
+      });
+      setAiGeneratedPreview(generated);
+      setStatusMessage({
+        type: 'ok',
+        text: `Gemini AI đã tạo ${generated.length} câu hỏi chuẩn LaTeX! Hãy kiểm tra lại rồi bấm "Nạp vào bộ đề".`,
+      });
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Không thể sinh câu hỏi bằng AI.');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleLoadAiQuestions = (mode: 'append' | 'replace') => {
+    if (aiGeneratedPreview.length === 0) return;
+    setQuestions((prev) =>
+      mode === 'replace' ? aiGeneratedPreview : [...prev, ...aiGeneratedPreview],
+    );
+    if (!editingExam && title === 'Đề kiểm tra Vật lí tự tạo') {
+      setTitle(`Đề Vật lí ${aiGrade} — ${aiTopic.trim()}`);
+      setGrade(aiGrade);
+    }
+    setStatusMessage({
+      type: 'ok',
+      text: `Đã nạp ${aiGeneratedPreview.length} câu hỏi do AI tạo vào bộ đề! Bạn có thể kiểm tra và bấm "Lưu vào kho đề".`,
+    });
+    setAiGeneratedPreview([]);
+  };
 
   useEffect(() => {
     if (editingExam) {
@@ -504,12 +580,13 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       </div>
 
       {/* Mode Switcher Tabs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
         {(
           [
-            { id: 'smart', title: '1. Nhập nhanh từ văn bản', sub: 'Smart Parser 4 dạng câu hỏi', icon: Wand2 },
-            { id: 'upload', title: '2. Tải lên .txt / .json', sub: 'Có sẵn file mẫu chuẩn', icon: Upload },
-            { id: 'manual', title: '3. Tạo thủ công từng câu', sub: 'Hỗ trợ Tự luận & xem LaTeX', icon: Plus },
+            { id: 'smart', title: '1. Nhập nhanh văn bản', sub: 'Smart Parser 4 dạng', icon: Wand2 },
+            { id: 'upload', title: '2. Tải .txt / .json', sub: 'Có file mẫu chuẩn', icon: Upload },
+            { id: 'manual', title: '3. Tạo thủ công', sub: 'Tự luận & xem LaTeX', icon: Plus },
+            { id: 'ai', title: '4. Tạo câu hỏi bằng AI', sub: 'Gemini AI sinh đề tự động', icon: Sparkles },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1050,6 +1127,250 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: AI QUESTION GENERATOR */}
+      {activeTab === 'ai' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-6 rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                Tạo câu hỏi Vật lí tự động bằng Gemini AI
+              </h2>
+              <button
+                type="button"
+                onClick={onOpenAiSettings}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                {geminiConfig.apiKey ? geminiConfig.model : 'Cài đặt API Key'}
+              </button>
+            </div>
+
+            {!geminiConfig.apiKey && (
+              <div className="rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold">
+                  <KeyRound className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Chưa cấu hình Gemini API Key để sinh câu hỏi bằng AI.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenAiSettings}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold cursor-pointer"
+                >
+                  Nhập Key ngay
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
+                Chủ đề / Nội dung kiến thức *
+              </label>
+              <input
+                type="text"
+                value={aiTopic}
+                onChange={(e) => setAiTopic(e.target.value)}
+                placeholder="VD: Định luật Boyle và Charles khí lí tưởng, Sóng dừng trên dây..."
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Khối lớp
+                </label>
+                <select
+                  value={aiGrade}
+                  onChange={(e) => setAiGrade(Number(e.target.value) as Grade)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-semibold"
+                >
+                  <option value={10}>Vật lí 10</option>
+                  <option value={11}>Vật lí 11</option>
+                  <option value={12}>Vật lí 12</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Số câu hỏi (1–10)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={aiCount}
+                  onChange={(e) => setAiCount(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-sm font-bold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Mức độ
+                </label>
+                <select
+                  value={aiDifficulty}
+                  onChange={(e) => setAiDifficulty(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+                >
+                  <option value="Tổng hợp (Nhận biết, Thông hiểu, Vận dụng)">Tổng hợp nhiều mức</option>
+                  <option value="Nhận biết">Nhận biết</option>
+                  <option value="Thông hiểu">Thông hiểu</option>
+                  <option value="Vận dụng">Vận dụng</option>
+                  <option value="Vận dụng cao (Nâng cao / HSG)">Vận dụng cao</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
+                Dạng câu hỏi muốn AI sinh:
+              </label>
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    { id: 'single_choice', label: 'Trắc nghiệm 4 chọn' },
+                    { id: 'true_false', label: 'Đúng/Sai 4 ý' },
+                    { id: 'short_answer', label: 'Trả lời ngắn' },
+                    { id: 'essay', label: 'Tự luận' },
+                  ] as const
+                ).map((item) => {
+                  const active = aiSelectedTypes.includes(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => toggleAiType(item.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {aiError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                {aiError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={aiLoading}
+              onClick={() => void handleGenerateWithAi()}
+              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-blue-600 hover:opacity-95 text-white text-sm font-bold shadow-md shadow-indigo-500/20 disabled:opacity-50 cursor-pointer"
+            >
+              {aiLoading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Gemini AI đang soạn câu hỏi chuẩn LaTeX...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  Tạo {aiCount} câu hỏi bằng AI
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* AI Generated Questions Preview */}
+          <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Duyệt câu hỏi AI vừa tạo ({aiGeneratedPreview.length})
+              </h2>
+              {aiGeneratedPreview.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleLoadAiQuestions('append')}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    + Nạp vào bộ đề
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadAiQuestions('replace')}
+                    className="px-3 py-1.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-xs font-bold cursor-pointer"
+                  >
+                    Thay bộ đề hiện tại
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {aiGeneratedPreview.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                Nhập chủ đề ở khung bên trái rồi bấm <strong>Tạo câu hỏi bằng AI</strong>. Các câu hỏi kèm công thức LaTeX &amp; lời giải sẽ xuất hiện tại đây để bạn kiểm duyệt trước khi nạp vào đề.
+              </div>
+            ) : (
+              <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                {aiGeneratedPreview.map((q, idx) => (
+                  <div
+                    key={q.id}
+                    className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                        Câu {idx + 1} ·{' '}
+                        {q.type === 'single_choice'
+                          ? 'Trắc nghiệm 4 chọn'
+                          : q.type === 'true_false'
+                            ? 'Đúng/Sai 4 ý'
+                            : q.type === 'short_answer'
+                              ? 'Trả lời ngắn'
+                              : `Tự luận (${q.maxPoints}đ)`}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAiGeneratedPreview((prev) => prev.filter((item) => item.id !== q.id))
+                        }
+                        className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                        title="Bỏ câu này"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="text-slate-900 dark:text-slate-100 leading-relaxed">
+                      <MathText text={q.prompt} />
+                    </div>
+                    {q.type === 'single_choice' && (
+                      <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                        Đáp án: {['A', 'B', 'C', 'D'][q.correctIndex]}.{' '}
+                        <MathText text={q.options[q.correctIndex]} />
+                      </div>
+                    )}
+                    {q.type === 'true_false' && (
+                      <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                        Đáp án: {q.statements.map((s) => `${s.id}-${s.isTrue ? 'Đ' : 'S'}`).join(' · ')}
+                      </div>
+                    )}
+                    {q.type === 'short_answer' && (
+                      <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                        Đáp số: {q.correctValue} {q.unit || ''}
+                      </div>
+                    )}
+                    <div className="text-slate-600 dark:text-slate-400 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
+                      <strong>Lời giải: </strong>
+                      <MathText text={q.explanation} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -1,16 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CheckCircle2,
   ClipboardCheck,
   Clock,
   FileSpreadsheet,
+  Loader2,
   MessageSquareText,
   PenLine,
   Save,
   Search,
   Sparkles,
+  Wand2,
 } from 'lucide-react';
-import type { EssayQuestion, Exam, ExamAttempt, UserAccount } from '../types';
+import type { EssayQuestion, Exam, ExamAttempt, GeminiConfig, UserAccount } from '../types';
+import { geminiAiService } from '../services/geminiAi';
 import { applyTeacherGrading, formatDuration } from '../utils/scoring';
 import { MathText } from './MathText';
 
@@ -18,6 +22,8 @@ interface GradingViewProps {
   attempts: ExamAttempt[];
   allExams: Exam[];
   currentTeacher: UserAccount;
+  geminiConfig: GeminiConfig;
+  onOpenAiSettings: () => void;
   onSaveGradedAttempt: (updated: ExamAttempt) => void;
 }
 
@@ -35,6 +41,8 @@ export const GradingView: React.FC<GradingViewProps> = ({
   attempts,
   allExams,
   currentTeacher,
+  geminiConfig,
+  onOpenAiSettings,
   onSaveGradedAttempt,
 }) => {
   const [examFilter, setExamFilter] = useState('all');
@@ -52,6 +60,12 @@ export const GradingView: React.FC<GradingViewProps> = ({
   const [manualOverride, setManualOverride] = useState<string>('');
   const [teacherComment, setTeacherComment] = useState<string>('');
   const [savedBanner, setSavedBanner] = useState<string>('');
+  const [aiGradingLoading, setAiGradingLoading] = useState(false);
+  const [aiGradingError, setAiGradingError] = useState('');
+  const [aiSuggestion, setAiSuggestion] = useState<{
+    essaySuggestions: Array<{ questionId: string; suggestedScore: number; note: string }>;
+    overallComment: string;
+  } | null>(null);
 
   const examMap = useMemo(() => {
     const map = new Map<string, Exam>();
@@ -116,6 +130,8 @@ export const GradingView: React.FC<GradingViewProps> = ({
     );
     setTeacherComment(att.teacherComment || '');
     setSavedBanner('');
+    setAiSuggestion(null);
+    setAiGradingError('');
   };
 
   // Initialize editor for initial activeAttempt if empty
@@ -219,6 +235,55 @@ export const GradingView: React.FC<GradingViewProps> = ({
     }
     return Math.min(10, Math.round((activeAttempt.objectiveScore + liveEssaySum) * 100) / 100);
   }, [activeAttempt, liveEssaySum, manualOverride]);
+
+  const handleRequestAiGradingSuggestion = async () => {
+    if (!activeAttempt) return;
+    setAiGradingError('');
+    if (!geminiConfig.apiKey.trim()) {
+      setAiGradingError('Chưa nhập Gemini API Key. Hãy bấm "Cài đặt AI" để nhập key miễn phí.');
+      return;
+    }
+    setAiGradingLoading(true);
+    try {
+      const essayItems = essayResults.map((res) => ({
+        questionId: res.questionId,
+        maxPoints: res.maxPoints,
+        question: activeExamObj?.questions.find((q) => q.id === res.questionId) as
+          | EssayQuestion
+          | undefined,
+        studentAnswer:
+          typeof res.userAnswer === 'string' && res.userAnswer.trim()
+            ? res.userAnswer
+            : '(Học sinh bỏ trống)',
+      }));
+
+      const suggestion = await geminiAiService.suggestGrading(geminiConfig, {
+        attempt: activeAttempt,
+        essayItems,
+      });
+      setAiSuggestion(suggestion);
+    } catch (err) {
+      setAiGradingError(err instanceof Error ? err.message : 'Lỗi khi gọi Gemini AI gợi ý chấm.');
+    } finally {
+      setAiGradingLoading(false);
+    }
+  };
+
+  const handleApplyAiSuggestion = () => {
+    if (!aiSuggestion) return;
+    const nextScores: Record<string, string> = { ...essayScores };
+    const nextNotes: Record<string, string> = { ...essayNotes };
+    aiSuggestion.essaySuggestions.forEach((item) => {
+      nextScores[item.questionId] = String(item.suggestedScore);
+      if (item.note) nextNotes[item.questionId] = item.note;
+    });
+    setEssayScores(nextScores);
+    setEssayNotes(nextNotes);
+    if (aiSuggestion.overallComment) {
+      setTeacherComment(aiSuggestion.overallComment);
+    }
+    setSavedBanner('Đã điền gợi ý điểm & nhận xét của AI vào biểu mẫu! Bạn có thể chỉnh sửa rồi bấm "Lưu điểm & Trả bài".');
+  };
 
   return (
     <div className="space-y-6">
@@ -438,6 +503,100 @@ export const GradingView: React.FC<GradingViewProps> = ({
                     <Clock className="w-3 h-3" /> {formatDuration(activeAttempt.durationSeconds)}
                   </div>
                 </div>
+              </div>
+
+              {/* AI Grading Assistant Toolbar */}
+              <div className="rounded-2xl border border-violet-200 dark:border-violet-500/30 bg-violet-50/60 dark:bg-violet-500/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-violet-900 dark:text-violet-200">
+                    <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
+                    <span>Trợ lý AI hỗ trợ chấm tự luận &amp; soạn lời phê</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {!geminiConfig.apiKey && (
+                      <button
+                        type="button"
+                        onClick={onOpenAiSettings}
+                        className="px-3 py-1.5 rounded-xl border border-violet-300 dark:border-violet-500/40 text-violet-800 dark:text-violet-200 text-xs font-bold cursor-pointer"
+                      >
+                        Nhập API Key
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={aiGradingLoading}
+                      onClick={() => void handleRequestAiGradingSuggestion()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-95 text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                    >
+                      {aiGradingLoading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          AI đang đọc bài làm...
+                        </>
+                      ) : (
+                        <>
+                          <Wand2 className="w-3.5 h-3.5" />
+                          AI gợi ý chấm &amp; nhận xét
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {aiGradingError && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    <span className="flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      {aiGradingError}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenAiSettings}
+                      className="underline font-bold shrink-0 cursor-pointer"
+                    >
+                      Cài đặt AI
+                    </button>
+                  </div>
+                )}
+
+                {aiSuggestion && (
+                  <div className="rounded-xl bg-white dark:bg-slate-900 border border-violet-200 dark:border-violet-500/30 p-3.5 space-y-2.5 text-xs">
+                    {aiSuggestion.essaySuggestions.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="font-bold text-violet-700 dark:text-violet-300">
+                          Điểm tự luận AI đề xuất:
+                        </div>
+                        {aiSuggestion.essaySuggestions.map((s, i) => (
+                          <div key={s.questionId} className="text-slate-700 dark:text-slate-200">
+                            • <strong>Câu tự luận {i + 1}:</strong>{' '}
+                            <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                              {s.suggestedScore} đ
+                            </span>
+                            {s.note ? ` — ${s.note}` : ''}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <div>
+                      <div className="font-bold text-violet-700 dark:text-violet-300">
+                        Nhận xét tổng quát AI đề xuất:
+                      </div>
+                      <p className="mt-0.5 text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {aiSuggestion.overallComment}
+                      </p>
+                    </div>
+                    <div className="pt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={handleApplyAiSuggestion}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Áp dụng gợi ý vào ô điểm &amp; nhận xét
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Objective Summary */}

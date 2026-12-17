@@ -7,19 +7,31 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import type { Question, WrongQuestionEntry } from '../types';
+import type { AiExplainRequest, Question, WrongQuestionEntry } from '../types';
 import { MathText } from './MathText';
 
 interface WrongBookViewProps {
   entries: WrongQuestionEntry[];
   onPracticeWrong: (questions: Question[]) => void;
+  onAskAiExplain: (req: AiExplainRequest) => void;
   onToggleMastered: (questionId: string) => void;
   onRemoveEntry: (questionId: string) => void;
+}
+
+function getCorrectAnswerText(q: Question): string {
+  const letters = ['A', 'B', 'C', 'D'];
+  if (q.type === 'single_choice') return `${letters[q.correctIndex]}. ${q.options[q.correctIndex]}`;
+  if (q.type === 'true_false') {
+    return q.statements.map((s) => `${s.id}) ${s.isTrue ? 'Đúng' : 'Sai'}`).join('; ');
+  }
+  if (q.type === 'short_answer') return `${q.correctValue}${q.unit ? ` ${q.unit}` : ''}`;
+  return q.sampleAnswer || q.explanation;
 }
 
 export const WrongBookView: React.FC<WrongBookViewProps> = ({
   entries,
   onPracticeWrong,
+  onAskAiExplain,
   onToggleMastered,
   onRemoveEntry,
 }) => {
@@ -173,13 +185,29 @@ export const WrongBookView: React.FC<WrongBookViewProps> = ({
                     )}
                   </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onPracticeWrong([q])}
-                    className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                  >
-                    Làm lại riêng câu này →
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAskAiExplain({
+                          question: q,
+                          correctAnswerText: getCorrectAnswerText(q),
+                          sourceLabel: 'Sổ câu sai',
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-95 text-white text-xs font-bold shadow-xs cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Hỏi AI giải thích câu này
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPracticeWrong([q])}
+                      className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                    >
+                      Làm lại riêng câu này →
+                    </button>
+                  </div>
                 </div>
 
                 {isExpanded && (
