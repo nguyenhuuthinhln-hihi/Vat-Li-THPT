@@ -8,6 +8,7 @@ import {
   Clock,
   Eye,
   Flag,
+  PenLine,
   Send,
   XCircle,
 } from 'lucide-react';
@@ -42,6 +43,7 @@ const QUESTION_TYPE_LABELS: Record<Question['type'], string> = {
   single_choice: 'Phần I · Trắc nghiệm 4 lựa chọn',
   true_false: 'Phần II · Trắc nghiệm Đúng/Sai',
   short_answer: 'Phần III · Trả lời ngắn',
+  essay: 'Phần IV · Tự luận (Giáo viên chấm)',
 };
 
 export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
@@ -72,7 +74,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Auto-submit in exam mode when timer hits 0
   useEffect(() => {
     if (mode === 'exam' && remainingSeconds === 0 && !finishedRef.current) {
       finishedRef.current = true;
@@ -142,6 +143,10 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     : null;
 
   const isLowTime = mode === 'exam' && remainingSeconds <= 180;
+  const currentEssayValue =
+    currentQuestion.type === 'essay' && typeof answers[currentQuestion.id] === 'string'
+      ? (answers[currentQuestion.id] as string)
+      : '';
 
   return (
     <div className="space-y-5">
@@ -169,7 +174,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                     : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
                 }`}
               >
-                {mode === 'exam' ? 'Chế độ Thi thử' : 'Chế độ Luyện tập'}
+                {mode === 'exam' ? 'Chế độ Thi thử / Kiểm tra' : 'Chế độ Luyện tập'}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 Đã làm {answeredCount}/{exam.questions.length}
@@ -182,7 +187,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Timer */}
           <div
             className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-mono text-sm font-bold border ${
               isLowTime
@@ -209,7 +213,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Question Card */}
         <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs space-y-5">
-          {/* Question Meta */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">
@@ -239,7 +242,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             <MathText text={currentQuestion.prompt} />
           </div>
 
-          {/* Input Area by Question Type */}
+          {/* Input Area */}
           {currentQuestion.type === 'single_choice' && (
             <div className="space-y-2.5">
               {currentQuestion.options.map((opt, idx) => {
@@ -294,7 +297,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           {currentQuestion.type === 'true_false' && (
             <div className="space-y-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Chọn <strong>Đúng</strong> hoặc <strong>Sai</strong> cho từng ý a, b, c, d (chấm điểm theo quy tắc GDPT mới: đúng 1 ý 10%, 2 ý 25%, 3 ý 50%, 4 ý 100%).
+                Chọn <strong>Đúng</strong> hoặc <strong>Sai</strong> cho từng ý a, b, c, d.
               </p>
               {currentQuestion.statements.map((stmt) => {
                 const tfAns = (answers[currentQuestion.id] as TrueFalseAnswer | undefined) || {};
@@ -394,6 +397,43 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             </div>
           )}
 
+          {currentQuestion.type === 'essay' && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
+                  <PenLine className="w-3.5 h-3.5" />
+                  Trình bày lời giải chi tiết (hỗ trợ gõ công thức LaTeX trong <code>$...$</code>):
+                </span>
+                <span className="text-slate-500 font-mono">
+                  Trọng số: {currentQuestion.maxPoints}đ
+                </span>
+              </div>
+
+              <textarea
+                rows={7}
+                value={currentEssayValue}
+                onChange={(e) => setAnswer(currentQuestion.id, e.target.value)}
+                placeholder="Trình bày tóm tắt đề bài, đổi đơn vị, công thức áp dụng và kết quả cuối cùng..."
+                className="w-full p-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
+              />
+
+              {currentEssayValue.includes('$') && (
+                <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 text-sm">
+                  <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 mb-1">
+                    Xem trước công thức bài làm của bạn:
+                  </div>
+                  <div className="whitespace-pre-wrap leading-relaxed">
+                    <MathText text={currentEssayValue} />
+                  </div>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-500">
+                Câu tự luận sẽ được lưu lại cùng bài nộp để Giáo viên chấm điểm và viết nhận xét.
+              </p>
+            </div>
+          )}
+
           {/* Practice Mode: Instant Check & Explanation */}
           {mode === 'practice' && (
             <div className="pt-2">
@@ -406,40 +446,50 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold cursor-pointer"
                 >
                   <Eye className="w-4 h-4" />
-                  Kiểm tra đáp án &amp; Xem lời giải
+                  {currentQuestion.type === 'essay'
+                    ? 'Xem gợi ý & đáp án mẫu'
+                    : 'Kiểm tra đáp án & Xem lời giải'}
                 </button>
               ) : (
                 <div
                   className={`rounded-2xl p-4 border ${
-                    liveEval?.isFullyCorrect
-                      ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30'
-                      : 'bg-amber-50/70 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30'
+                    currentQuestion.type === 'essay'
+                      ? 'bg-indigo-50/70 dark:bg-indigo-500/10 border-indigo-200 dark:border-indigo-500/30'
+                      : liveEval?.isFullyCorrect
+                        ? 'bg-emerald-50/70 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30'
+                        : 'bg-amber-50/70 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30'
                   }`}
                 >
-                  <div className="flex items-center gap-2 font-bold text-sm mb-2">
-                    {liveEval?.isFullyCorrect ? (
-                      <>
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                        <span className="text-emerald-700 dark:text-emerald-300">
-                          Chính xác hoàn toàn!
-                        </span>
-                      </>
-                    ) : liveEval?.isPartiallyCorrect ? (
-                      <>
-                        <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-                        <span className="text-amber-800 dark:text-amber-300">
-                          Đúng {liveEval.correctSubCount}/4 ý — Xem lại các ý chưa đúng bên dưới.
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-                        <span className="text-rose-700 dark:text-rose-300">
-                          Chưa chính xác — Hãy xem lời giải chi tiết:
-                        </span>
-                      </>
-                    )}
-                  </div>
+                  {currentQuestion.type === 'essay' ? (
+                    <div className="font-bold text-sm text-indigo-700 dark:text-indigo-300 mb-2">
+                      Gợi ý lời giải &amp; Biểu điểm tham khảo:
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2 font-bold text-sm mb-2">
+                      {liveEval?.isFullyCorrect ? (
+                        <>
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                          <span className="text-emerald-700 dark:text-emerald-300">
+                            Chính xác hoàn toàn!
+                          </span>
+                        </>
+                      ) : liveEval?.isPartiallyCorrect ? (
+                        <>
+                          <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                          <span className="text-amber-800 dark:text-amber-300">
+                            Đúng {liveEval.correctSubCount}/4 ý — Xem lại các ý chưa đúng bên dưới.
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <XCircle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                          <span className="text-rose-700 dark:text-rose-300">
+                            Chưa chính xác — Hãy xem lời giải chi tiết:
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <div className="text-sm leading-relaxed text-slate-700 dark:text-slate-200">
                     <MathText text={currentQuestion.explanation} />
                   </div>
@@ -448,7 +498,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             </div>
           )}
 
-          {/* Prev / Next Controls */}
+          {/* Prev / Next */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
             <button
               type="button"
@@ -502,7 +552,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
               let btnClass =
                 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-transparent';
-              if (revealed) {
+              if (revealed && q.type !== 'essay') {
                 const ev = evaluateQuestion(q, answers[q.id], 1);
                 btnClass = ev.isFullyCorrect
                   ? 'bg-emerald-500 text-white border-emerald-600'
@@ -521,6 +571,14 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                   }`}
                 >
                   {idx + 1}
+                  {q.type === 'essay' && (
+                    <span
+                      title="Tự luận"
+                      className="absolute bottom-0.5 right-1 text-[8px] font-extrabold opacity-80"
+                    >
+                      TL
+                    </span>
+                  )}
                   {flagged && (
                     <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-white dark:border-slate-900" />
                   )}
@@ -529,7 +587,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             })}
           </div>
 
-          {/* Legend */}
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
             <div className="flex items-center gap-2">
               <span className="w-3 h-3 rounded bg-indigo-600 inline-block" />
@@ -558,9 +615,9 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
               Bạn đã trả lời <strong>{answeredCount}/{exam.questions.length}</strong> câu hỏi
               {flaggedCount > 0 ? ` và còn ${flaggedCount} câu đang gắn cờ xem lại` : ''}.
             </p>
-            {answeredCount < exam.questions.length && (
-              <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
-                Vẫn còn {exam.questions.length - answeredCount} câu chưa chọn đáp án. Bạn có chắc muốn chấm điểm ngay?
+            {exam.questions.some((q) => q.type === 'essay') && (
+              <div className="mt-3 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 text-xs text-indigo-800 dark:text-indigo-300">
+                Đề có câu <strong>Tự luận</strong>: hệ thống sẽ chấm ngay các câu trắc nghiệm và gửi phần tự luận sang trang Chấm bài của Giáo viên.
               </div>
             )}
             <div className="mt-5 flex items-center justify-end gap-2.5">

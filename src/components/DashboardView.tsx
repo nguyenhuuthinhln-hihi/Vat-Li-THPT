@@ -3,57 +3,94 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  ClipboardCheck,
   ClipboardList,
+  Cloud,
   Download,
   FilePlus2,
+  MessageSquareText,
   RotateCcw,
   ShieldCheck,
   Trash2,
   TrendingUp,
   Upload,
+  Users,
 } from 'lucide-react';
-import type { AppStorageData, AppTab, Grade, Lesson } from '../types';
+import type {
+  AppStorageData,
+  AppTab,
+  ExamAttempt,
+  Grade,
+  Lesson,
+  SyncConnectionState,
+  UserAccount,
+  UserPersonalData,
+} from '../types';
 import { formatDuration } from '../utils/scoring';
 
 interface DashboardViewProps {
+  currentUser: UserAccount;
   storage: AppStorageData;
+  personal: UserPersonalData;
   lessons: Lesson[];
+  syncState: SyncConnectionState;
   onNavigate: (tab: AppTab) => void;
+  onViewAttemptDetail: (attempt: ExamAttempt) => void;
   onExportBackup: () => void;
   onImportBackup: (jsonText: string) => { ok: boolean; error?: string };
   onResetAll: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
+  currentUser,
   storage,
+  personal,
   lessons,
+  syncState,
   onNavigate,
+  onViewAttemptDetail,
   onExportBackup,
   onImportBackup,
   onResetAll,
 }) => {
+  const isTeacher = currentUser.role === 'teacher';
   const importRef = useRef<HTMLInputElement | null>(null);
   const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
   );
 
+  const visibleAttempts = useMemo(() => {
+    if (isTeacher) return storage.attempts;
+    return storage.attempts.filter((a) => a.studentId === currentUser.id);
+  }, [storage.attempts, isTeacher, currentUser.id]);
+
+  const studentCount = useMemo(
+    () => storage.accounts.filter((a) => a.role === 'student').length,
+    [storage.accounts],
+  );
+
+  const pendingGradingCount = useMemo(
+    () => storage.attempts.filter((a) => a.status === 'pending_grading').length,
+    [storage.attempts],
+  );
+
   const pendingWrongCount = useMemo(
-    () => storage.wrongBook.filter((w) => !w.mastered).length,
-    [storage.wrongBook],
+    () => personal.wrongBook.filter((w) => !w.mastered).length,
+    [personal.wrongBook],
   );
 
   const avgScore = useMemo(() => {
-    if (storage.attempts.length === 0) return null;
-    const sum = storage.attempts.reduce((s, a) => s + a.score10, 0);
-    return sum / storage.attempts.length;
-  }, [storage.attempts]);
+    if (visibleAttempts.length === 0) return null;
+    const sum = visibleAttempts.reduce((s, a) => s + a.score10, 0);
+    return sum / visibleAttempts.length;
+  }, [visibleAttempts]);
 
   const gradeProgress = useMemo(() => {
     const grades: Grade[] = [10, 11, 12];
     return grades.map((g) => {
       const total = lessons.filter((l) => l.grade === g).length;
       const done = lessons.filter(
-        (l) => l.grade === g && storage.completedLessonIds.includes(l.id),
+        (l) => l.grade === g && personal.completedLessonIds.includes(l.id),
       ).length;
       return {
         grade: g,
@@ -62,12 +99,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         pct: total > 0 ? Math.round((done / total) * 100) : 0,
       };
     });
-  }, [lessons, storage.completedLessonIds]);
+  }, [lessons, personal.completedLessonIds]);
 
-  // Last 10 attempts chronologically for chart
   const chartData = useMemo(() => {
-    return [...storage.attempts].slice(0, 10).reverse();
-  }, [storage.attempts]);
+    return [...visibleAttempts].slice(0, 10).reverse();
+  }, [visibleAttempts]);
 
   const handleImportChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -89,120 +125,212 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Hero Banner */}
+      {/* Role-Specific Hero Banner */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-600 via-blue-600 to-cyan-600 text-white p-6 sm:p-8 shadow-lg shadow-indigo-500/20">
         <div className="relative z-10 max-w-2xl space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-xs text-xs font-semibold">
-            <span>Miễn phí 100%</span>
+          <div className="inline-flex flex-wrap items-center gap-2 px-3 py-1 rounded-full bg-white/15 backdrop-blur-xs text-xs font-semibold">
+            <span>{isTeacher ? 'Cổng Giáo viên' : `Học sinh · Lớp ${currentUser.className}`}</span>
             <span>·</span>
-            <span>Lưu trực tiếp trên thiết bị</span>
-            <span>·</span>
-            <span>Chuẩn GDPT mới</span>
+            <span>
+              {syncState === 'connected' ? 'Đồng bộ Firebase trực tuyến' : 'Lưu cục bộ trên thiết bị'}
+            </span>
           </div>
           <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight">
-            Chinh phục Vật lí THPT lớp 10, 11, 12
+            {isTeacher
+              ? `Xin chào, ${currentUser.fullName}`
+              : `Chào ${currentUser.fullName} — Sẵn sàng học Vật lí!`}
           </h1>
           <p className="text-sm sm:text-base text-indigo-100 leading-relaxed">
-            Tra cứu nhanh công thức LaTeX chuẩn SI, luyện đề theo cấu trúc 3 phần mới của Bộ GD&amp;ĐT, tự up đề và theo dõi tiến độ từng ngày.
+            {isTeacher
+              ? 'Quản lý tài khoản học sinh, soạn & giao đề đủ 4 dạng (gồm Tự luận), chấm bài viết lời phê và xuất bảng điểm lớp nhanh chóng.'
+              : 'Ôn tập công thức LaTeX chuẩn SI, hoàn thành bài kiểm tra được giao, ôn Sổ câu sai và theo dõi điểm cùng lời phê của giáo viên.'}
           </p>
           <div className="pt-2 flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => onNavigate('knowledge')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-700 font-bold text-sm hover:bg-indigo-50 transition-colors cursor-pointer"
-            >
-              <BookOpen className="w-4 h-4" />
-              Học lý thuyết &amp; Công thức
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('exams')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-950/35 hover:bg-indigo-950/50 border border-white/25 text-white font-bold text-sm transition-colors cursor-pointer"
-            >
-              <ClipboardList className="w-4 h-4" />
-              Làm đề thi thử ngay
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {isTeacher ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('grading')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-700 font-bold text-sm hover:bg-indigo-50 transition-colors cursor-pointer"
+                >
+                  <ClipboardCheck className="w-4 h-4" />
+                  Chấm bài ({pendingGradingCount} chờ chấm)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('builder')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-950/35 hover:bg-indigo-950/50 border border-white/25 text-white font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  Tạo / Up đề mới
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('students')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-950/35 hover:bg-indigo-950/50 border border-white/25 text-white font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <Users className="w-4 h-4" />
+                  Quản lý học sinh
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('exams')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-indigo-700 font-bold text-sm hover:bg-indigo-50 transition-colors cursor-pointer"
+                >
+                  <ClipboardList className="w-4 h-4" />
+                  Làm bài tập &amp; Đề thi
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('knowledge')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-950/35 hover:bg-indigo-950/50 border border-white/25 text-white font-bold text-sm transition-colors cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4" />
+                  Kho kiến thức &amp; Công thức
+                </button>
+              </>
+            )}
           </div>
         </div>
-        {/* Decorative Blur Circles */}
         <div className="pointer-events-none absolute -right-12 -top-12 w-56 h-56 rounded-full bg-cyan-300/25 blur-3xl" />
         <div className="pointer-events-none absolute right-20 -bottom-16 w-48 h-48 rounded-full bg-violet-400/25 blur-3xl" />
       </section>
 
       {/* KPI Cards */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-            <span>Điểm trung bình</span>
-            <Award className="w-4 h-4 text-indigo-500" />
-          </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-            {avgScore !== null ? avgScore.toFixed(2) : '—'}
-            <span className="text-sm font-semibold text-slate-400"> /10</span>
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {storage.attempts.length} lượt làm bài
-          </div>
-        </div>
+      {isTeacher ? (
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('students')}
+            className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Tài khoản học sinh</span>
+              <Users className="w-4 h-4 text-indigo-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+              {studentCount}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">Quản lý &amp; xuất danh sách →</div>
+          </button>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-            <span>Tiến độ bài học</span>
-            <BookOpen className="w-4 h-4 text-emerald-500" />
-          </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-            {storage.completedLessonIds.length}
-            <span className="text-sm font-semibold text-slate-400"> /{lessons.length}</span>
-          </div>
-          <div className="mt-1 text-xs text-slate-500">
-            {storage.bookmarkedLessonIds.length} bài đã đánh dấu
-          </div>
-        </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('grading')}
+            className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-amber-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Bài chờ chấm tự luận</span>
+              <ClipboardCheck className="w-4 h-4 text-amber-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-amber-600 dark:text-amber-400">
+              {pendingGradingCount}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              Tổng {storage.attempts.length} bài đã nộp →
+            </div>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('wrongbook')}
-          className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-rose-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-            <span>Câu sai cần ôn</span>
-            <RotateCcw className="w-4 h-4 text-rose-500" />
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Điểm TB toàn lớp</span>
+              <Award className="w-4 h-4 text-emerald-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+              {avgScore !== null ? avgScore.toFixed(2) : '—'}
+              <span className="text-sm font-semibold text-slate-400"> /10</span>
+            </div>
+            <div className="mt-1 text-xs text-slate-500">{storage.customExams.length} đề giáo viên tạo</div>
           </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-rose-600 dark:text-rose-400">
-            {pendingWrongCount}
-          </div>
-          <div className="mt-1 text-xs text-slate-500">Bấm để mở sổ câu sai →</div>
-        </button>
 
-        <button
-          type="button"
-          onClick={() => onNavigate('builder')}
-          className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-            <span>Đề thi tự tạo</span>
-            <FilePlus2 className="w-4 h-4 text-sky-500" />
+          <button
+            type="button"
+            onClick={() => onNavigate('sync')}
+            className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-sky-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Đồng bộ nhiều máy</span>
+              <Cloud className="w-4 h-4 text-sky-500" />
+            </div>
+            <div className="mt-2 text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+              {syncState === 'connected' ? 'Firestore Online' : 'LocalStorage'}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">Cấu hình Firebase Cloud →</div>
+          </button>
+        </section>
+      ) : (
+        <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Điểm trung bình</span>
+              <Award className="w-4 h-4 text-indigo-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+              {avgScore !== null ? avgScore.toFixed(2) : '—'}
+              <span className="text-sm font-semibold text-slate-400"> /10</span>
+            </div>
+            <div className="mt-1 text-xs text-slate-500">{visibleAttempts.length} bài đã nộp</div>
           </div>
-          <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-            {storage.customExams.length}
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs">
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Tiến độ bài học</span>
+              <BookOpen className="w-4 h-4 text-emerald-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+              {personal.completedLessonIds.length}
+              <span className="text-sm font-semibold text-slate-400"> /{lessons.length}</span>
+            </div>
+            <div className="mt-1 text-xs text-slate-500">
+              {personal.bookmarkedLessonIds.length} bài đã đánh dấu
+            </div>
           </div>
-          <div className="mt-1 text-xs text-slate-500">Tạo / Up đề mới →</div>
-        </button>
-      </section>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('wrongbook')}
+            className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-rose-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Câu sai cần ôn</span>
+              <RotateCcw className="w-4 h-4 text-rose-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-rose-600 dark:text-rose-400">
+              {pendingWrongCount}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">Mở sổ câu sai →</div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('exams')}
+            className="text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400 p-4 sm:p-5 shadow-xs transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+              <span>Bài chờ GV chấm</span>
+              <ClipboardList className="w-4 h-4 text-amber-500" />
+            </div>
+            <div className="mt-2 text-2xl sm:text-3xl font-extrabold text-amber-600 dark:text-amber-400">
+              {visibleAttempts.filter((a) => a.status === 'pending_grading').length}
+            </div>
+            <div className="mt-1 text-xs text-slate-500">Xem bài tập được giao →</div>
+          </button>
+        </section>
+      )}
 
       {/* Chart + Progress Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Score Trend SVG Chart */}
         <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-indigo-500" />
-                Biểu đồ điểm số theo thời gian
-              </h2>
-              <p className="text-xs text-slate-500">Hiển thị tối đa 10 bài làm gần nhất (thang 10)</p>
-            </div>
+          <div className="mb-4">
+            <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-indigo-500" />
+              {isTeacher ? 'Biểu đồ điểm các bài nộp gần nhất' : 'Biểu đồ điểm số của em'}
+            </h2>
+            <p className="text-xs text-slate-500">Tối đa 10 lượt nộp bài gần nhất (thang 10)</p>
           </div>
 
           {chartData.length === 0 ? (
@@ -210,21 +338,17 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <p className="text-sm font-semibold text-slate-600 dark:text-slate-400">
                 Chưa có dữ liệu điểm số
               </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Hoàn thành bài luyện tập hoặc thi thử đầu tiên để xem biểu đồ tiến bộ của bạn!
-              </p>
               <button
                 type="button"
                 onClick={() => onNavigate('exams')}
                 className="mt-3 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer"
               >
-                Bắt đầu làm đề ngay
+                Vào danh sách đề thi
               </button>
             </div>
           ) : (
             <div className="w-full overflow-x-auto">
               <svg viewBox="0 0 520 200" className="w-full h-48 min-w-[360px]">
-                {/* Horizontal Grid Lines (0, 2.5, 5, 7.5, 10) */}
                 {[0, 2.5, 5, 7.5, 10].map((val) => {
                   const y = 170 - (val / 10) * 145;
                   return (
@@ -238,19 +362,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         strokeDasharray="4 4"
                         className="text-slate-200 dark:text-slate-800"
                       />
-                      <text
-                        x="28"
-                        y={y + 4}
-                        textAnchor="end"
-                        className="fill-slate-400 text-[10px] font-mono"
-                      >
+                      <text x="28" y={y + 4} textAnchor="end" className="fill-slate-400 text-[10px] font-mono">
                         {val}
                       </text>
                     </g>
                   );
                 })}
-
-                {/* Area & Polyline */}
                 {(() => {
                   const n = chartData.length;
                   const pts = chartData.map((att, idx) => {
@@ -289,9 +406,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             className="fill-white dark:fill-slate-900 stroke-indigo-600"
                             strokeWidth="3"
                           >
-                            <title>
-                              {`${p.att.examTitle}: ${p.att.score10.toFixed(2)}/10`}
-                            </title>
+                            <title>{`${p.att.studentName} — ${p.att.examTitle}: ${p.att.score10.toFixed(2)}/10`}</title>
                           </circle>
                           <text
                             x={p.x}
@@ -301,12 +416,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           >
                             {p.att.score10.toFixed(1)}
                           </text>
-                          <text
-                            x={p.x}
-                            y="188"
-                            textAnchor="middle"
-                            className="fill-slate-400 text-[10px]"
-                          >
+                          <text x={p.x} y="188" textAnchor="middle" className="fill-slate-400 text-[10px]">
                             #{i + 1}
                           </text>
                         </g>
@@ -319,7 +429,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </section>
 
-        {/* Study Progress per Grade */}
         <section className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
             Tiến độ học lý thuyết theo khối
@@ -331,7 +440,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <span className="font-bold text-slate-800 dark:text-slate-200">
                     Vật lí lớp {gp.grade}
                   </span>
-                  <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                  <span className="font-mono text-xs text-slate-500">
                     {gp.done}/{gp.total} bài ({gp.pct}%)
                   </span>
                 </div>
@@ -363,148 +472,168 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </section>
       </div>
 
-      {/* Recent Exam History */}
+      {/* Recent Attempts & Teacher Feedback */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
-        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-          Lịch sử làm bài gần đây
-        </h2>
-        {storage.attempts.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            Bạn chưa hoàn thành bài kiểm tra nào. Các bài đã nộp sẽ được lưu chi tiết tại đây.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                  <th className="py-2 pr-4 font-semibold">Tên đề thi</th>
-                  <th className="py-2 pr-4 font-semibold">Chế độ</th>
-                  <th className="py-2 pr-4 font-semibold">Điểm</th>
-                  <th className="py-2 pr-4 font-semibold">Đúng trọn</th>
-                  <th className="py-2 pr-4 font-semibold">Thời gian</th>
-                  <th className="py-2 font-semibold text-right">Ngày nộp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {storage.attempts.slice(0, 10).map((att) => (
-                  <tr key={att.id}>
-                    <td className="py-3 pr-4 font-semibold text-slate-900 dark:text-slate-100 max-w-xs truncate">
-                      {att.examTitle}
-                    </td>
-                    <td className="py-3 pr-4">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                          att.mode === 'exam'
-                            ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
-                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                        }`}
-                      >
-                        {att.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
-                      </span>
-                    </td>
-                    <td className="py-3 pr-4 font-mono font-extrabold text-indigo-600 dark:text-indigo-400">
-                      {att.score10.toFixed(2)}
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-slate-600 dark:text-slate-300">
-                      {att.fullyCorrectCount}/{att.totalQuestions}
-                    </td>
-                    <td className="py-3 pr-4 font-mono text-slate-600 dark:text-slate-300">
-                      {formatDuration(att.durationSeconds)}
-                    </td>
-                    <td className="py-3 text-right text-slate-500 whitespace-nowrap">
-                      {new Date(att.finishedAt).toLocaleString('vi-VN', {
-                        day: '2-digit',
-                        month: '2-digit',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-
-      {/* Data Backup & Restore Panel */}
-      <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                Sao lưu &amp; Khôi phục dữ liệu học tập (.json)
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Toàn bộ lịch sử điểm, sổ câu sai, bài đã đánh dấu và đề tự tạo được lưu trong trình duyệt. Hãy xuất file .json khi muốn chuyển sang máy khác.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            {isTeacher ? 'Bài nộp gần đây của học sinh' : 'Điểm số & Lời phê của Giáo viên'}
+          </h2>
+          {isTeacher && (
             <button
               type="button"
-              onClick={() => {
-                onExportBackup();
-                setBackupNotice({ type: 'ok', text: 'Đã tải xuống tệp sao lưu dữ liệu (.json)!' });
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+              onClick={() => onNavigate('grading')}
+              className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              Xuất sao lưu
+              Mở trang Chấm bài →
             </button>
-
-            <input
-              ref={importRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleImportChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() => importRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              Nhập sao lưu
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (
-                  window.confirm(
-                    'Bạn có chắc muốn xóa toàn bộ lịch sử điểm, sổ câu sai và đề tự tạo? Hành động này không thể hoàn tác.',
-                  )
-                ) {
-                  onResetAll();
-                  setBackupNotice({ type: 'ok', text: 'Đã đặt lại toàn bộ dữ liệu về mặc định.' });
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Đặt lại
-            </button>
-          </div>
+          )}
         </div>
 
-        {backupNotice && (
-          <div
-            className={`text-xs font-semibold px-3 py-2 rounded-lg ${
-              backupNotice.type === 'ok'
-                ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300'
-            }`}
-          >
-            {backupNotice.text}
+        {visibleAttempts.length === 0 ? (
+          <p className="text-sm text-slate-500">Chưa có bài nộp nào.</p>
+        ) : (
+          <div className="space-y-3">
+            {visibleAttempts.slice(0, 8).map((att) => (
+              <div
+                key={att.id}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isTeacher && (
+                        <span className="px-2 py-0.5 rounded bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                          {att.studentName} ({att.studentClass})
+                        </span>
+                      )}
+                      <span className="font-bold text-sm text-slate-900 dark:text-white">
+                        {att.examTitle}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      Nộp lúc {new Date(att.finishedAt).toLocaleString('vi-VN')} · Thời gian{' '}
+                      {formatDuration(att.durationSeconds)}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                        att.status === 'pending_grading'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      }`}
+                    >
+                      {att.status === 'pending_grading' ? 'Chờ chấm tự luận' : 'Đã chấm'}
+                    </span>
+                    <span className="font-mono text-lg font-extrabold text-indigo-600 dark:text-indigo-400">
+                      {att.score10.toFixed(2)}/10
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onViewAttemptDetail(att)}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold hover:border-indigo-400 cursor-pointer"
+                    >
+                      Xem bài
+                    </button>
+                  </div>
+                </div>
+
+                {att.teacherComment && (
+                  <div className="rounded-lg bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-100 dark:border-indigo-500/20 px-3 py-2 text-xs text-slate-700 dark:text-slate-200 flex items-start gap-2">
+                    <MessageSquareText className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="text-indigo-700 dark:text-indigo-300">Lời phê GV: </strong>
+                      {att.teacherComment}
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </section>
+
+      {/* Teacher-only Backup & Restore Panel */}
+      {isTeacher && (
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                  Sao lưu &amp; Khôi phục toàn bộ dữ liệu hệ thống (.json)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Xuất/Nhập toàn bộ tài khoản học sinh, bộ đề thi, bài nộp và điểm chấm.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onExportBackup();
+                  setBackupNotice({ type: 'ok', text: 'Đã tải xuống tệp sao lưu (.json)!' });
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Xuất sao lưu
+              </button>
+
+              <input
+                ref={importRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => importRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Nhập sao lưu
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Đặt lại toàn bộ dữ liệu về mặc định (chỉ giữ tài khoản mẫu giaovien/hs10a1/hs12a1)?',
+                    )
+                  ) {
+                    onResetAll();
+                    setBackupNotice({ type: 'ok', text: 'Đã đặt lại dữ liệu về mặc định.' });
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Đặt lại
+              </button>
+            </div>
+          </div>
+
+          {backupNotice && (
+            <div
+              className={`text-xs font-semibold px-3 py-2 rounded-lg ${
+                backupNotice.type === 'ok'
+                  ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              {backupNotice.text}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 };

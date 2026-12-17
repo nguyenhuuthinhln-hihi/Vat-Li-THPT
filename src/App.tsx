@@ -1,14 +1,20 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { DashboardView } from './components/DashboardView';
 import { ExamBuilderView } from './components/ExamBuilderView';
 import { ExamHubView } from './components/ExamHubView';
 import { ExamResultView } from './components/ExamResultView';
 import { ExamRunnerView } from './components/ExamRunnerView';
+import { GradingView } from './components/GradingView';
 import { KnowledgeView } from './components/KnowledgeView';
+import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
+import { StudentManagerView } from './components/StudentManagerView';
+import { SyncSettingsView } from './components/SyncSettingsView';
 import { WrongBookView } from './components/WrongBookView';
 import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
+import { firebaseSyncService } from './services/firebaseSync';
 import { storageService } from './services/storage';
 import type {
   AnswerMap,
@@ -17,22 +23,52 @@ import type {
   Exam,
   ExamAttempt,
   ExamMode,
+  FirebaseConfig,
   Question,
+  SyncConnectionState,
+  UserRole,
 } from './types';
 import { gradeExam } from './utils/scoring';
 
-const VALID_TABS: AppTab[] = ['dashboard', 'knowledge', 'exams', 'builder', 'wrongbook'];
+const TEACHER_TABS: AppTab[] = [
+  'dashboard',
+  'knowledge',
+  'exams',
+  'builder',
+  'grading',
+  'students',
+  'sync',
+];
 
-function readTabFromHash(): AppTab {
+const STUDENT_TABS: AppTab[] = ['dashboard', 'knowledge', 'exams', 'wrongbook'];
+
+function getAllowedTabs(role: UserRole): AppTab[] {
+  return role === 'teacher' ? TEACHER_TABS : STUDENT_TABS;
+}
+
+function readTabFromHash(role: UserRole): AppTab {
   if (typeof window === 'undefined') return 'dashboard';
   const raw = window.location.hash.replace(/^#\/?/, '').trim() as AppTab;
-  return VALID_TABS.includes(raw) ? raw : 'dashboard';
+  const allowed = getAllowedTabs(role);
+  return allowed.includes(raw) ? raw : 'dashboard';
 }
 
 export const App: React.FC = () => {
   const [storage, setStorage] = useState<AppStorageData>(() => storageService.load());
-  const [activeTab, setActiveTab] = useState<AppTab>(() => readTabFromHash());
+  const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
+  const [showChangePassword, setShowChangePassword] = useState(false);
+
+  // Firebase Cloud Sync State
+  const [savedFirebaseConfig, setSavedFirebaseConfig] = useState<FirebaseConfig | null>(() =>
+    firebaseSyncService.loadSavedConfig(),
+  );
+  const [syncState, setSyncState] = useState<SyncConnectionState>(() =>
+    firebaseSyncService.loadSavedConfig() ? 'connecting' : 'local',
+  );
+  const [syncError, setSyncError] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const isApplyingRemoteRef = useRef(false);
 
   // Active Exam Runner or Result Session
   const [activeSession, setActiveSession] = useState<{
@@ -45,6 +81,16 @@ export const App: React.FC = () => {
     attempt: ExamAttempt;
   } | null>(null);
 
+  const currentUser = useMemo(() => {
+    if (!storage.currentUserId) return null;
+    return storage.accounts.find((a) => a.id === storage.currentUserId && !a.locked) || null;
+  }, [storage.accounts, storage.currentUserId]);
+
+  const personal = useMemo(() => {
+    if (!currentUser) return storageService.getPersonalData(storage, '_guest');
+    return storageService.getPersonalData(storage, currentUser.id);
+  }, [storage, currentUser]);
+
   // Sync dark mode class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -55,43 +101,167 @@ export const App: React.FC = () => {
     }
   }, [storage.theme]);
 
-  // Keep hash navigation in sync (GitHub Pages 404-safe)
+  // Auto-connect Firebase on startup if config exists
+  const connectToFirebase = useCallback(
+    async (config: FirebaseConfig, currentStorageSnapshot?: AppStorageData) => {
+      setSyncState('connecting');
+      setSyncError('');
+      const res = await firebaseSyncService.connect(config, {
+        onRemoteUpdate: (remoteShared) => {
+          isApplyingRemoteRef.current = true;
+          setStorage((prev) => storageService.mergeSharedData(prev, remoteShared));
+          setLastSyncedAt(remoteShared.updatedAt || new Date().toISOString());
+          window.setTimeout(() => {
+            isApplyingRemoteRef.current = false;
+          }, 150);
+        },
+        onError: (msg) => {
+          setSyncState('error');
+          setSyncError(msg);
+        },
+      });
+
+      if (!res.ok) {
+        setSyncState('error');
+        setSyncError(res.error);
+        return { ok: false, error: res.error };
+      }
+
+      firebaseSyncService.saveConfig(config);
+      setSavedFirebaseConfig(config);
+      setSyncState('connected');
+      setLastSyncedAt(new Date().toISOString());
+
+      // Seed cloud document on first connection if empty
+      if (!res.hasRemoteData) {
+        const base = currentStorageSnapshot ?? storageService.load();
+        await firebaseSyncService.pushSharedData(storageService.extractSharedData(base));
+      }
+
+      return { ok: true };
+    },
+    [],
+  );
+
   useEffect(() => {
+    const cfg = firebaseSyncService.loadSavedConfig();
+    if (cfg) {
+      void connectToFirebase(cfg);
+    }
+    return () => {
+      void firebaseSyncService.disconnect();
+    };
+  }, [connectToFirebase]);
+
+  // Helper to update shared data locally AND push to Firestore if connected
+  const commitSharedChange = useCallback(
+    (updater: (prev: AppStorageData) => AppStorageData) => {
+      setStorage((prev) => {
+        const next = updater(prev);
+        if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
+          void firebaseSyncService
+            .pushSharedData(storageService.extractSharedData(next))
+            .then((r) => {
+              if (r.ok) setLastSyncedAt(new Date().toISOString());
+            });
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  // Strict RBAC hash sync
+  useEffect(() => {
+    if (!currentUser) return;
+    const enforced = readTabFromHash(currentUser.role);
+    setActiveTab(enforced);
+    if (window.location.hash !== `#${enforced}`) {
+      window.location.hash = `#${enforced}`;
+    }
+
     const onHashChange = () => {
-      const next = readTabFromHash();
+      const next = readTabFromHash(currentUser.role);
       setActiveTab(next);
+      if (window.location.hash !== `#${next}`) {
+        window.location.hash = `#${next}`;
+      }
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
+  }, [currentUser]);
 
   const handleNavigate = (tab: AppTab) => {
+    if (!currentUser) return;
+    const allowed = getAllowedTabs(currentUser.role);
+    const safeTab: AppTab = allowed.includes(tab) ? tab : 'dashboard';
     setActiveSession(null);
     setLastResult(null);
-    setActiveTab(tab);
-    if (window.location.hash !== `#${tab}`) {
-      window.location.hash = `#${tab}`;
+    setActiveTab(safeTab);
+    if (window.location.hash !== `#${safeTab}`) {
+      window.location.hash = `#${safeTab}`;
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const pendingWrongCount = useMemo(
-    () => storage.wrongBook.filter((w) => !w.mastered).length,
-    [storage.wrongBook],
+  const allExamsCombined = useMemo(
+    () => [...storage.customExams, ...SAMPLE_EXAMS],
+    [storage.customExams],
   );
+
+  const availableClasses = useMemo(() => {
+    const set = new Set<string>(['10A1', '11A1', '12A1']);
+    storage.accounts
+      .filter((a) => a.role === 'student' && a.className)
+      .forEach((a) => set.add(a.className));
+    return Array.from(set).sort();
+  }, [storage.accounts]);
+
+  const pendingWrongCount = useMemo(
+    () => personal.wrongBook.filter((w) => !w.mastered).length,
+    [personal.wrongBook],
+  );
+
+  const pendingGradingCount = useMemo(
+    () => storage.attempts.filter((a) => a.status === 'pending_grading').length,
+    [storage.attempts],
+  );
+
+  // Auth Handlers
+  const handleLogin = (username: string, password: string) => {
+    const res = storageService.login(storage, username, password);
+    if (!res.ok) return { ok: false, error: res.error };
+    setStorage(res.data);
+    setActiveSession(null);
+    setLastResult(null);
+    setActiveTab('dashboard');
+    window.location.hash = '#dashboard';
+    return { ok: true };
+  };
+
+  const handleLogout = () => {
+    setStorage((prev) => storageService.logout(prev));
+    setActiveSession(null);
+    setLastResult(null);
+    setEditingExam(null);
+  };
+
+  const handleChangePassword = (oldPwd: string, newPwd: string) => {
+    if (!currentUser) return { ok: false, error: 'Chưa đăng nhập.' };
+    const res = storageService.changePassword(storage, currentUser.id, oldPwd, newPwd);
+    if (!res.ok) return { ok: false, error: res.error };
+    setStorage(res.data);
+    if (firebaseSyncService.isConnected()) {
+      void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+    }
+    return { ok: true };
+  };
 
   const handleToggleTheme = () => {
     setStorage((prev) => storageService.setTheme(prev, prev.theme === 'dark' ? 'light' : 'dark'));
   };
 
-  const handleToggleBookmark = (lessonId: string) => {
-    setStorage((prev) => storageService.toggleBookmark(prev, lessonId));
-  };
-
-  const handleToggleCompleted = (lessonId: string) => {
-    setStorage((prev) => storageService.toggleCompletedLesson(prev, lessonId));
-  };
-
+  // Exam & Attempt Handlers
   const handleStartExam = (exam: Exam, mode: ExamMode) => {
     setLastResult(null);
     setActiveSession({ exam, mode });
@@ -103,19 +273,36 @@ export const App: React.FC = () => {
     startedAt: string;
     durationSeconds: number;
   }) => {
-    if (!activeSession) return;
+    if (!activeSession || !currentUser) return;
     const { attempt, wrongQuestions, correctQuestionIds } = gradeExam({
       exam: activeSession.exam,
       answers: params.answers,
       mode: activeSession.mode,
       startedAt: params.startedAt,
       durationSeconds: params.durationSeconds,
+      student: currentUser,
     });
-    setStorage((prev) =>
-      storageService.recordAttempt(prev, attempt, wrongQuestions, correctQuestionIds),
+    commitSharedChange((prev) =>
+      storageService.recordAttempt(prev, currentUser.id, attempt, wrongQuestions, correctQuestionIds),
     );
     setLastResult({ exam: activeSession.exam, attempt });
     setActiveSession(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleViewAttemptDetail = (attempt: ExamAttempt) => {
+    const foundExam = allExamsCombined.find((e) => e.id === attempt.examId);
+    const fallbackExam: Exam = foundExam || {
+      id: attempt.examId,
+      title: attempt.examTitle,
+      description: '',
+      grade: attempt.grade,
+      durationMinutes: 30,
+      questions: [],
+      createdAt: attempt.startedAt,
+    };
+    setActiveSession(null);
+    setLastResult({ exam: fallbackExam, attempt });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -133,25 +320,72 @@ export const App: React.FC = () => {
     handleStartExam(reviewExam, 'practice');
   };
 
+  // Teacher-Only Handlers
   const handleSaveCustomExam = (exam: Exam) => {
-    setStorage((prev) => storageService.saveCustomExam(prev, exam));
+    if (currentUser?.role !== 'teacher') return;
+    commitSharedChange((prev) =>
+      storageService.saveCustomExam(prev, { ...exam, createdBy: currentUser.username }),
+    );
     setEditingExam(null);
   };
 
   const handleSaveAndStartExam = (exam: Exam) => {
-    setStorage((prev) => storageService.saveCustomExam(prev, exam));
+    if (currentUser?.role !== 'teacher') return;
+    commitSharedChange((prev) =>
+      storageService.saveCustomExam(prev, { ...exam, createdBy: currentUser.username }),
+    );
     setEditingExam(null);
     setActiveTab('exams');
     handleStartExam(exam, 'practice');
   };
 
   const handleDeleteCustomExam = (examId: string) => {
-    setStorage((prev) => storageService.deleteCustomExam(prev, examId));
+    if (currentUser?.role !== 'teacher') return;
+    commitSharedChange((prev) => storageService.deleteCustomExam(prev, examId));
   };
 
   const handleEditCustomExam = (exam: Exam) => {
+    if (currentUser?.role !== 'teacher') return;
     setEditingExam(exam);
     handleNavigate('builder');
+  };
+
+  const handleUpdateExamClasses = (examId: string, classes: string[]) => {
+    if (currentUser?.role !== 'teacher') return;
+    commitSharedChange((prev) => storageService.setExamAssignedClasses(prev, examId, classes));
+  };
+
+  const handleCreateStudent = (input: {
+    fullName: string;
+    className: string;
+    username: string;
+    password: string;
+  }) => {
+    if (currentUser?.role !== 'teacher') return { ok: false, error: 'Không có quyền thực hiện.' };
+    const res = storageService.createStudentAccount(storage, input);
+    if (!res.ok) return { ok: false, error: res.error };
+    setStorage(res.data);
+    if (firebaseSyncService.isConnected()) {
+      void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+    }
+    return { ok: true, account: res.account };
+  };
+
+  const handleBulkCreateStudents = (
+    rows: Array<{ fullName: string; className: string; username?: string; password?: string }>,
+  ) => {
+    if (currentUser?.role !== 'teacher') return { created: [], skipped: [] };
+    const res = storageService.bulkCreateStudents(storage, rows);
+    setStorage(res.data);
+    if (firebaseSyncService.isConnected()) {
+      void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+    }
+    return { created: res.created, skipped: res.skipped };
+  };
+
+  const handleSaveGradedAttempt = (updated: ExamAttempt) => {
+    if (currentUser?.role !== 'teacher') return;
+    commitSharedChange((prev) => storageService.updateAttempt(prev, updated));
   };
 
   const handleExportBackup = () => {
@@ -160,8 +394,7 @@ export const App: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const dateStamp = new Date().toISOString().slice(0, 10);
-    a.download = `vat-li-thpt-backup-${dateStamp}.json`;
+    a.download = `vat-li-thpt-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -170,23 +403,53 @@ export const App: React.FC = () => {
     const res = storageService.importBackupJson(jsonText);
     if (res.ok) {
       setStorage(res.data);
+      if (firebaseSyncService.isConnected()) {
+        void firebaseSyncService.pushSharedData(storageService.extractSharedData(res.data));
+      }
       return { ok: true };
     }
     return { ok: false, error: res.error };
   };
 
   const handleResetAll = () => {
-    setStorage(storageService.resetAll());
+    const fresh = storageService.resetAll();
+    // Keep teacher signed in smoothly
+    const teacher = fresh.accounts.find((a) => a.role === 'teacher');
+    const kept = teacher ? { ...fresh, currentUserId: teacher.id } : fresh;
+    storageService.save(kept);
+    setStorage(kept);
+    if (firebaseSyncService.isConnected()) {
+      void firebaseSyncService.pushSharedData(storageService.extractSharedData(kept));
+    }
   };
+
+  // Unauthenticated -> Show Login Gate
+  if (!currentUser) {
+    return (
+      <LoginView
+        onLogin={handleLogin}
+        theme={storage.theme}
+        onToggleTheme={handleToggleTheme}
+        syncState={syncState}
+      />
+    );
+  }
+
+  const isTeacher = currentUser.role === 'teacher';
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
       <Navbar
+        currentUser={currentUser}
         activeTab={activeTab}
         onTabChange={handleNavigate}
         theme={storage.theme}
         onToggleTheme={handleToggleTheme}
         wrongCount={pendingWrongCount}
+        pendingGradingCount={pendingGradingCount}
+        syncState={syncState}
+        onOpenChangePassword={() => setShowChangePassword(true)}
+        onLogout={handleLogout}
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-24 md:pb-12">
@@ -209,9 +472,13 @@ export const App: React.FC = () => {
           <>
             {activeTab === 'dashboard' && (
               <DashboardView
+                currentUser={currentUser}
                 storage={storage}
+                personal={personal}
                 lessons={SAMPLE_LESSONS}
+                syncState={syncState}
                 onNavigate={handleNavigate}
+                onViewAttemptDetail={handleViewAttemptDetail}
                 onExportBackup={handleExportBackup}
                 onImportBackup={handleImportBackup}
                 onResetAll={handleResetAll}
@@ -221,21 +488,31 @@ export const App: React.FC = () => {
             {activeTab === 'knowledge' && (
               <KnowledgeView
                 lessons={SAMPLE_LESSONS}
-                bookmarkedIds={storage.bookmarkedLessonIds}
-                completedIds={storage.completedLessonIds}
-                onToggleBookmark={handleToggleBookmark}
-                onToggleCompleted={handleToggleCompleted}
+                bookmarkedIds={personal.bookmarkedLessonIds}
+                completedIds={personal.completedLessonIds}
+                onToggleBookmark={(lid) =>
+                  setStorage((prev) => storageService.toggleBookmark(prev, currentUser.id, lid))
+                }
+                onToggleCompleted={(lid) =>
+                  setStorage((prev) =>
+                    storageService.toggleCompletedLesson(prev, currentUser.id, lid),
+                  )
+                }
               />
             )}
 
             {activeTab === 'exams' && (
               <ExamHubView
+                currentUser={currentUser}
                 sampleExams={SAMPLE_EXAMS}
                 customExams={storage.customExams}
+                examClassAssignments={storage.examClassAssignments}
+                availableClasses={availableClasses}
                 attempts={storage.attempts}
                 onStartExam={handleStartExam}
                 onEditCustomExam={handleEditCustomExam}
                 onDeleteCustomExam={handleDeleteCustomExam}
+                onUpdateExamClasses={handleUpdateExamClasses}
                 onGoToBuilder={() => {
                   setEditingExam(null);
                   handleNavigate('builder');
@@ -243,25 +520,91 @@ export const App: React.FC = () => {
               />
             )}
 
-            {activeTab === 'builder' && (
+            {/* Student-only WrongBook */}
+            {!isTeacher && activeTab === 'wrongbook' && (
+              <WrongBookView
+                entries={personal.wrongBook}
+                onPracticeWrong={handlePracticeWrongQuestions}
+                onToggleMastered={(qid) =>
+                  setStorage((prev) =>
+                    storageService.toggleWrongMastered(prev, currentUser.id, qid),
+                  )
+                }
+                onRemoveEntry={(qid) =>
+                  setStorage((prev) =>
+                    storageService.removeWrongQuestion(prev, currentUser.id, qid),
+                  )
+                }
+              />
+            )}
+
+            {/* Teacher-only Views (Strictly blocked for Students) */}
+            {isTeacher && activeTab === 'builder' && (
               <ExamBuilderView
                 editingExam={editingExam}
+                availableClasses={availableClasses}
                 onSaveExam={handleSaveCustomExam}
                 onSaveAndStart={handleSaveAndStartExam}
                 onClearEditing={() => setEditingExam(null)}
               />
             )}
 
-            {activeTab === 'wrongbook' && (
-              <WrongBookView
-                entries={storage.wrongBook}
-                onPracticeWrong={handlePracticeWrongQuestions}
-                onToggleMastered={(qid) =>
-                  setStorage((prev) => storageService.toggleWrongMastered(prev, qid))
+            {isTeacher && activeTab === 'grading' && (
+              <GradingView
+                attempts={storage.attempts}
+                allExams={allExamsCombined}
+                currentTeacher={currentUser}
+                onSaveGradedAttempt={handleSaveGradedAttempt}
+              />
+            )}
+
+            {isTeacher && activeTab === 'students' && (
+              <StudentManagerView
+                accounts={storage.accounts}
+                onCreateStudent={handleCreateStudent}
+                onBulkCreateStudents={handleBulkCreateStudents}
+                onToggleLock={(uid) =>
+                  commitSharedChange((prev) => storageService.toggleLockStudent(prev, uid))
                 }
-                onRemoveEntry={(qid) =>
-                  setStorage((prev) => storageService.removeWrongQuestion(prev, qid))
+                onResetPassword={(uid, pwd) =>
+                  commitSharedChange((prev) => storageService.resetStudentPassword(prev, uid, pwd))
                 }
+                onDeleteStudent={(uid) =>
+                  commitSharedChange((prev) => storageService.deleteStudentAccount(prev, uid))
+                }
+              />
+            )}
+
+            {isTeacher && activeTab === 'sync' && (
+              <SyncSettingsView
+                syncState={syncState}
+                syncError={syncError}
+                savedConfig={savedFirebaseConfig}
+                lastSyncedAt={lastSyncedAt}
+                onConnectFirebase={(cfg) => connectToFirebase(cfg, storage)}
+                onPushToCloud={async () => {
+                  const res = await firebaseSyncService.pushSharedData(
+                    storageService.extractSharedData(storage),
+                  );
+                  if (res.ok) setLastSyncedAt(new Date().toISOString());
+                  return res;
+                }}
+                onPullFromCloud={async () => {
+                  const res = await firebaseSyncService.pullSharedData();
+                  if (!res.ok) return { ok: false, error: res.error };
+                  if (res.data) {
+                    setStorage((prev) => storageService.mergeSharedData(prev, res.data!));
+                    setLastSyncedAt(res.data.updatedAt || new Date().toISOString());
+                  }
+                  return { ok: true };
+                }}
+                onDisconnectFirebase={async () => {
+                  await firebaseSyncService.disconnect();
+                  firebaseSyncService.clearConfig();
+                  setSavedFirebaseConfig(null);
+                  setSyncState('local');
+                  setSyncError('');
+                }}
               />
             )}
           </>
@@ -269,8 +612,16 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="hidden md:block border-t border-slate-200/80 dark:border-slate-800/80 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
-        Vật lí THPT · Học tập &amp; Luyện thi miễn phí theo chương trình GDPT mới · Hiển thị công thức bằng KaTeX
+        Vật lí THPT · Hệ thống Giáo viên – Học sinh chuẩn GDPT mới · Hiển thị công thức bằng KaTeX
       </footer>
+
+      {showChangePassword && (
+        <ChangePasswordModal
+          username={currentUser.username}
+          onClose={() => setShowChangePassword(false)}
+          onChangePassword={handleChangePassword}
+        />
+      )}
     </div>
   );
 };

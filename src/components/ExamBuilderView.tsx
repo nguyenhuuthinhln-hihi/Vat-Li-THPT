@@ -11,6 +11,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Users,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -30,6 +31,7 @@ import { MathText } from './MathText';
 
 interface ExamBuilderViewProps {
   editingExam: Exam | null;
+  availableClasses: string[];
   onSaveExam: (exam: Exam) => void;
   onSaveAndStart: (exam: Exam) => void;
   onClearEditing: () => void;
@@ -60,15 +62,18 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain;
 
 export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   editingExam,
+  availableClasses,
   onSaveExam,
   onSaveAndStart,
   onClearEditing,
 }) => {
   const [activeTab, setActiveTab] = useState<BuilderTab>('smart');
-  const [title, setTitle] = useState('Đề luyện tập Vật lí tự tạo');
+  const [title, setTitle] = useState('Đề kiểm tra Vật lí tự tạo');
   const [description, setDescription] = useState('');
   const [grade, setGrade] = useState<Grade | 'all'>(12);
   const [durationMinutes, setDurationMinutes] = useState(30);
+  const [assignedClasses, setAssignedClasses] = useState<string[]>([]);
+  const [newClassTag, setNewClassTag] = useState('');
   const [questions, setQuestions] = useState<Question[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
@@ -98,6 +103,8 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   const [mShortValue, setMShortValue] = useState('');
   const [mShortTol, setMShortTol] = useState('0.01');
   const [mShortUnit, setMShortUnit] = useState('');
+  const [mEssayPoints, setMEssayPoints] = useState('2');
+  const [mEssaySample, setMEssaySample] = useState('');
   const [mExplanation, setMExplanation] = useState('');
 
   useEffect(() => {
@@ -106,6 +113,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       setDescription(editingExam.description);
       setGrade(editingExam.grade);
       setDurationMinutes(editingExam.durationMinutes);
+      setAssignedClasses(editingExam.assignedClasses ?? []);
       setQuestions(editingExam.questions);
       setActiveTab('manual');
       setStatusMessage(null);
@@ -117,13 +125,24 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
     return parseExamText(smartText, grade === 'all' ? undefined : grade);
   }, [smartText, grade]);
 
+  const allClassChoices = useMemo(
+    () => Array.from(new Set([...availableClasses, ...assignedClasses])).sort(),
+    [availableClasses, assignedClasses],
+  );
+
+  const toggleAssignedClass = (cls: string) => {
+    setAssignedClasses((prev) =>
+      prev.includes(cls) ? prev.filter((c) => c !== cls) : [...prev, cls],
+    );
+  };
+
   const handleApplySmartParse = (mode: 'replace' | 'append') => {
     const res = parseExamText(smartText, grade === 'all' ? undefined : grade);
     setParseWarnings(res.warnings);
     if (res.questions.length === 0) {
       setStatusMessage({
         type: 'err',
-        text: 'Không phân tích được câu hỏi nào. Hãy kiểm tra lại định dạng "Câu 1:", "A.", "*B."...',
+        text: 'Không phân tích được câu hỏi nào. Hãy kiểm tra lại định dạng "Câu 1:", "A.", "*B." hoặc "[Tự luận]"...',
       });
       return;
     }
@@ -150,6 +169,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         setDescription(res.exam.description);
         setGrade(res.exam.grade);
         setDurationMinutes(res.exam.durationMinutes);
+        setAssignedClasses(res.exam.assignedClasses ?? []);
         setQuestions(res.exam.questions);
         setStatusMessage({
           type: 'ok',
@@ -243,31 +263,54 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       return;
     }
 
-    // short_answer
-    const parsedVal = Number(mShortValue.replace(',', '.').trim());
-    const parsedTol = Math.max(0, Number(mShortTol.replace(',', '.').trim()) || 0);
-    if (!Number.isFinite(parsedVal)) {
-      setStatusMessage({ type: 'err', text: 'Đáp số trả lời ngắn phải là một giá trị số hợp lệ.' });
+    if (qType === 'short_answer') {
+      const parsedVal = Number(mShortValue.replace(',', '.').trim());
+      const parsedTol = Math.max(0, Number(mShortTol.replace(',', '.').trim()) || 0);
+      if (!Number.isFinite(parsedVal)) {
+        setStatusMessage({ type: 'err', text: 'Đáp số trả lời ngắn phải là một giá trị số hợp lệ.' });
+        return;
+      }
+      setQuestions((prev) => [
+        ...prev,
+        {
+          id,
+          type: 'short_answer',
+          prompt: mPrompt.trim(),
+          correctValue: parsedVal,
+          tolerance: parsedTol,
+          unit: mShortUnit.trim() || undefined,
+          explanation: exp,
+          grade: grade === 'all' ? undefined : grade,
+        },
+      ]);
+      setMPrompt('');
+      setMShortValue('');
+      setMShortUnit('');
+      setMExplanation('');
+      setStatusMessage({ type: 'ok', text: 'Đã thêm câu Trả lời ngắn vào đề.' });
       return;
     }
+
+    // essay
+    const parsedPts = Number(mEssayPoints.replace(',', '.').trim());
+    const maxPoints = Number.isFinite(parsedPts) && parsedPts > 0 ? parsedPts : 2;
+    const sample = mEssaySample.trim() || exp;
     setQuestions((prev) => [
       ...prev,
       {
         id,
-        type: 'short_answer',
+        type: 'essay',
         prompt: mPrompt.trim(),
-        correctValue: parsedVal,
-        tolerance: parsedTol,
-        unit: mShortUnit.trim() || undefined,
-        explanation: exp,
+        maxPoints,
+        sampleAnswer: sample,
+        explanation: mExplanation.trim() || sample,
         grade: grade === 'all' ? undefined : grade,
       },
     ]);
     setMPrompt('');
-    setMShortValue('');
-    setMShortUnit('');
+    setMEssaySample('');
     setMExplanation('');
-    setStatusMessage({ type: 'ok', text: 'Đã thêm câu Trả lời ngắn vào đề.' });
+    setStatusMessage({ type: 'ok', text: `Đã thêm câu Tự luận (${maxPoints} điểm) vào đề.` });
   };
 
   const buildExamObject = (): Exam | null => {
@@ -283,9 +326,10 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       id: editingExam?.id || `custom_${Date.now()}`,
       title: title.trim(),
       description:
-        description.trim() || `Bộ đề tự tạo gồm ${questions.length} câu hỏi chuẩn cấu trúc mới.`,
+        description.trim() || `Bộ đề do giáo viên tạo gồm ${questions.length} câu hỏi.`,
       grade,
       durationMinutes: Math.max(5, Math.min(180, Number(durationMinutes) || 30)),
+      assignedClasses,
       questions,
       isCustom: true,
       createdAt: editingExam?.createdAt || new Date().toISOString(),
@@ -302,7 +346,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       onSaveExam(exam);
       setStatusMessage({
         type: 'ok',
-        text: `Đã lưu bộ đề "${exam.title}" thành công! Bạn có thể làm bài ngay hoặc xuất JSON.`,
+        text: `Đã lưu bộ đề "${exam.title}" thành công! Đề đã sẵn sàng giao cho ${
+          assignedClasses.length === 0 ? 'tất cả các lớp' : `lớp ${assignedClasses.join(', ')}`
+        }.`,
       });
     }
   };
@@ -315,14 +361,13 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            {editingExam ? 'Chỉnh sửa bộ đề tự tạo' : 'Up đề & Tạo đề thi tự động'}
+            {editingExam ? 'Chỉnh sửa bộ đề thi' : 'Up đề & Tạo đề thi tự động (Giáo viên)'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Hỗ trợ 3 cách: Dán văn bản thông minh (Smart Parser), Tải file .txt/.json, hoặc Soạn thủ công với xem trước LaTeX trực tiếp.
+            Hỗ trợ đủ 4 dạng: Trắc nghiệm, Đúng/Sai, Trả lời ngắn và <strong>Tự luận</strong>. Giao đề theo từng lớp cụ thể.
           </p>
         </div>
 
@@ -331,8 +376,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             type="button"
             onClick={() => {
               onClearEditing();
-              setTitle('Đề luyện tập Vật lí tự tạo');
+              setTitle('Đề kiểm tra Vật lí tự tạo');
               setDescription('');
+              setAssignedClasses([]);
               setQuestions([]);
             }}
             className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
@@ -342,7 +388,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         )}
       </div>
 
-      {/* Exam Metadata Card */}
+      {/* Exam Metadata + Class Assignment Card */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
           <div className="md:col-span-6">
@@ -353,7 +399,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ví dụ: Đề ôn thi giữa kì I Vật lí 12"
+              placeholder="Ví dụ: Đề kiểm tra 45 phút chương Khí lí tưởng"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
             />
           </div>
@@ -376,7 +422,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           </div>
           <div className="md:col-span-3">
             <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
-              Thời gian thi thử (phút)
+              Thời gian làm bài (phút)
             </label>
             <input
               type="number"
@@ -388,6 +434,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             />
           </div>
         </div>
+
         <div>
           <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
             Mô tả ngắn (không bắt buộc)
@@ -396,9 +443,63 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Ví dụ: Bộ đề ôn tập chương Vật lí nhiệt và Khí lí tưởng..."
-            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+            placeholder="Ví dụ: Đề kiểm tra 1 tiết có 2 câu tự luận chấm tay..."
+            className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
           />
+        </div>
+
+        {/* Assign to Classes */}
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="text-xs font-bold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-indigo-500" />
+              Giao đề cho lớp (không chọn = giao cho TẤT CẢ các lớp):
+            </label>
+            <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+              {assignedClasses.length === 0 ? 'Đang giao: Tất cả lớp' : `Đang giao: ${assignedClasses.join(', ')}`}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {allClassChoices.map((cls) => {
+              const active = assignedClasses.includes(cls);
+              return (
+                <button
+                  key={cls}
+                  type="button"
+                  onClick={() => toggleAssignedClass(cls)}
+                  className={`px-3 py-1 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                  }`}
+                >
+                  Lớp {cls}
+                </button>
+              );
+            })}
+            <div className="inline-flex items-center gap-1">
+              <input
+                type="text"
+                value={newClassTag}
+                onChange={(e) => setNewClassTag(e.target.value.toUpperCase())}
+                placeholder="Thêm lớp (VD: 11A2)"
+                className="w-32 px-2.5 py-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs uppercase"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const c = newClassTag.trim().toUpperCase();
+                  if (c && !assignedClasses.includes(c)) {
+                    setAssignedClasses((prev) => [...prev, c]);
+                  }
+                  setNewClassTag('');
+                }}
+                className="px-2.5 py-1 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-bold cursor-pointer"
+              >
+                +
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -406,24 +507,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         {(
           [
-            {
-              id: 'smart',
-              title: '1. Nhập nhanh từ văn bản',
-              sub: 'Smart Parser dán đề & xem trước',
-              icon: Wand2,
-            },
-            {
-              id: 'upload',
-              title: '2. Tải lên .txt / .json',
-              sub: 'Có sẵn file mẫu chuẩn',
-              icon: Upload,
-            },
-            {
-              id: 'manual',
-              title: '3. Tạo thủ công từng câu',
-              sub: 'Xem trước LaTeX trực tiếp',
-              icon: Plus,
-            },
+            { id: 'smart', title: '1. Nhập nhanh từ văn bản', sub: 'Smart Parser 4 dạng câu hỏi', icon: Wand2 },
+            { id: 'upload', title: '2. Tải lên .txt / .json', sub: 'Có sẵn file mẫu chuẩn', icon: Upload },
+            { id: 'manual', title: '3. Tạo thủ công từng câu', sub: 'Hỗ trợ Tự luận & xem LaTeX', icon: Plus },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -457,7 +543,6 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         })}
       </div>
 
-      {/* Status Toast Banner */}
       {statusMessage && (
         <div
           className={`p-3.5 rounded-xl border text-sm font-medium flex items-center gap-2 ${
@@ -489,20 +574,22 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Chèn văn bản mẫu (đủ 3 dạng câu hỏi)
+                Chèn văn bản mẫu (đủ 4 dạng gồm Tự luận)
               </button>
             </div>
 
             <div className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/60 rounded-xl p-3 space-y-1">
               <div>
-                • <strong>Trắc nghiệm:</strong> Bắt đầu bằng <code>Câu 1:</code>, các phương án{' '}
-                <code>A.</code> <code>B.</code> <code>*C.</code> (thêm dấu <code>*</code> trước đáp án đúng).
+                • <strong>Trắc nghiệm:</strong> <code>Câu 1:</code> + <code>A.</code> <code>*B.</code> (<code>*</code> là đáp án đúng).
               </div>
               <div>
-                • <strong>Đúng/Sai:</strong> Dùng <code>*a)</code> cho ý đúng, <code>b)</code> cho ý sai.
+                • <strong>Đúng/Sai:</strong> <code>*a)</code> đúng, <code>b)</code> sai.
               </div>
               <div>
-                • <strong>Trả lời ngắn:</strong> Thêm dòng <code>Đáp án: 75 ± 0,1 | °C</code>. Hỗ trợ công thức <code>$...$</code> và dòng <code>Lời giải:</code>.
+                • <strong>Trả lời ngắn:</strong> Dòng <code>Đáp án: 75 ± 0,1 | °C</code>.
+              </div>
+              <div>
+                • <strong>Tự luận:</strong> Thêm <code>[Tự luận - 2 điểm]</code> sau <code>Câu 4:</code> kèm <code>Gợi ý chấm:</code>.
               </div>
             </div>
 
@@ -535,7 +622,6 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             </div>
           </div>
 
-          {/* Live Parser Preview */}
           <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between">
               <span>Xem trước phân tích trực tiếp</span>
@@ -571,7 +657,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                         ? 'Trắc nghiệm 4 chọn'
                         : q.type === 'true_false'
                           ? 'Đúng/Sai 4 ý'
-                          : 'Trả lời ngắn'}
+                          : q.type === 'short_answer'
+                            ? 'Trả lời ngắn'
+                            : `Tự luận (${q.maxPoints}đ)`}
                     </div>
                     <div className="text-slate-800 dark:text-slate-100">
                       <MathText text={q.prompt} />
@@ -592,6 +680,11 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                         Đáp số: {q.correctValue} {q.unit || ''} (±{q.tolerance})
                       </div>
                     )}
+                    {q.type === 'essay' && (
+                      <div className="text-indigo-700 dark:text-indigo-300 font-semibold">
+                        Học sinh nhập lời giải · Giáo viên chấm tối đa {q.maxPoints} điểm
+                      </div>
+                    )}
                   </div>
                 ))
               )}
@@ -609,7 +702,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               Chọn file đề thi .txt hoặc .json từ máy tính
             </h3>
             <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-              Hệ thống tự động đọc định dạng Smart Text (.txt) hoặc cấu trúc chuẩn (.json) và hiển thị xem trước ngay bên dưới.
+              Hệ thống tự đọc đủ 4 dạng câu hỏi (gồm cả Tự luận) và hiển thị xem trước ngay bên dưới.
             </p>
             <input
               ref={fileInputRef}
@@ -635,7 +728,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
             <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-              Chưa rõ cấu trúc tệp? Tải về 2 file mẫu chuẩn để tham khảo:
+              Tải về 2 file mẫu chuẩn (đã bao gồm câu Tự luận) để tham khảo:
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -673,12 +766,13 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">
                 Soạn câu hỏi mới
               </h2>
-              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+              <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
                 {(
                   [
                     { id: 'single_choice', label: 'Trắc nghiệm' },
                     { id: 'true_false', label: 'Đúng/Sai' },
                     { id: 'short_answer', label: 'Trả lời ngắn' },
+                    { id: 'essay', label: 'Tự luận' },
                   ] as const
                 ).map((t) => (
                   <button
@@ -697,7 +791,6 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               </div>
             </div>
 
-            {/* Quick LaTeX Toolbar */}
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-semibold text-slate-500 mr-1">Chèn nhanh LaTeX:</span>
               {LATEX_SNIPPETS.map((s) => (
@@ -728,7 +821,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             {qType === 'single_choice' && (
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-600 dark:text-slate-400">
-                  4 phương án lựa chọn (bấm chọn nút tròn trước đáp án đúng)
+                  4 phương án lựa chọn (bấm chữ cái để chọn đáp án đúng)
                 </label>
                 {(['A', 'B', 'C', 'D'] as const).map((letter, idx) => (
                   <div key={letter} className="flex items-center gap-2">
@@ -740,7 +833,6 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                           ? 'bg-emerald-600 text-white border-emerald-600'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                       }`}
-                      title="Đánh dấu đáp án đúng"
                     >
                       {letter}
                     </button>
@@ -753,7 +845,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                         setMOptions(next);
                       }}
                       placeholder={`Nội dung đáp án ${letter}...`}
-                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
                     />
                   </div>
                 ))}
@@ -789,9 +881,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                         setMTfStatements(next);
                       }}
                       className={`px-3 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer ${
-                        stmt.isTrue
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-rose-600 text-white'
+                        stmt.isTrue ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
                       }`}
                     >
                       {stmt.isTrue ? 'Đúng' : 'Sai'}
@@ -829,7 +919,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
-                    Đơn vị (tùy chọn)
+                    Đơn vị
                   </label>
                   <input
                     type="text"
@@ -837,6 +927,34 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     onChange={(e) => setMShortUnit(e.target.value)}
                     placeholder="VD: m/s, J, °C"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  />
+                </div>
+              </div>
+            )}
+
+            {qType === 'essay' && (
+              <div className="space-y-3">
+                <div className="max-w-xs">
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                    Trọng số điểm câu tự luận (ví dụ: 1.5 hoặc 2)
+                  </label>
+                  <input
+                    type="text"
+                    value={mEssayPoints}
+                    onChange={(e) => setMEssayPoints(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-sm font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                    Đáp án mẫu / Biểu điểm gợi ý cho Giáo viên
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={mEssaySample}
+                    onChange={(e) => setMEssaySample(e.target.value)}
+                    placeholder="Ghi các ý cần đạt và thang điểm từng bước..."
+                    className="w-full p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
                   />
                 </div>
               </div>
@@ -917,10 +1035,18 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 </div>
               )}
 
-              {mExplanation.trim() && (
+              {qType === 'essay' && (
+                <div className="rounded-lg border border-dashed border-indigo-300 dark:border-indigo-700 bg-white/80 dark:bg-slate-900/70 p-3 text-xs text-slate-500">
+                  [Khung học sinh nhập lời giải tự luận · Trọng số {mEssayPoints || '2'} điểm]
+                </div>
+              )}
+
+              {(mExplanation.trim() || mEssaySample.trim()) && (
                 <div className="pt-2 border-t border-indigo-200/60 dark:border-indigo-900/60 text-xs text-slate-700 dark:text-slate-300">
-                  <strong className="text-indigo-700 dark:text-indigo-300">Lời giải: </strong>
-                  <MathText text={mExplanation} />
+                  <strong className="text-indigo-700 dark:text-indigo-300">
+                    {qType === 'essay' ? 'Đáp án mẫu / Biểu điểm: ' : 'Lời giải: '}
+                  </strong>
+                  <MathText text={mExplanation.trim() || mEssaySample.trim()} />
                 </div>
               )}
             </div>
@@ -928,7 +1054,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         </div>
       )}
 
-      {/* Current Exam Draft Questions List & Save Bar */}
+      {/* Current Draft Questions List & Save Bar */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -936,7 +1062,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               Danh sách câu hỏi trong đề ({questions.length} câu)
             </h2>
             <p className="text-xs text-slate-500">
-              Kiểm tra kỹ công thức và đáp án trước khi lưu hoặc làm bài ngay.
+              Kiểm tra kỹ công thức và đáp án trước khi lưu hoặc giao đề.
             </p>
           </div>
 
@@ -966,7 +1092,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold disabled:opacity-40 cursor-pointer"
             >
               <Play className="w-4 h-4 fill-current" />
-              Lưu &amp; Làm bài ngay
+              Lưu &amp; Xem thử đề
             </button>
           </div>
         </div>
@@ -992,7 +1118,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                         ? 'Trắc nghiệm 4 lựa chọn'
                         : q.type === 'true_false'
                           ? 'Đúng/Sai 4 ý'
-                          : 'Trả lời ngắn'}
+                          : q.type === 'short_answer'
+                            ? 'Trả lời ngắn'
+                            : `Tự luận (${q.maxPoints}đ)`}
                     </span>
                   </div>
                   <div className="text-slate-900 dark:text-slate-100">

@@ -545,4 +545,115 @@ export const SAMPLE_EXAMS: Exam[] = [
       },
     ],
   },
+
+  // ===================== ĐỀ 4: ĐỀ KIỂM TRA CÓ TỰ LUẬN =====================
+  {
+    id: 'exam-12-giua-ki-tu-luan',
+    title: 'Đề kiểm tra giữa kì Vật lí 12 — Trắc nghiệm & Tự luận',
+    description:
+      'Đề kiểm tra kết hợp 4 dạng câu hỏi (4 Trắc nghiệm, 1 Đúng/Sai, 1 Trả lời ngắn và 2 Tự luận) dùng cho kiểm tra trên lớp có giáo viên chấm điểm & nhận xét.',
+    grade: 12,
+    durationMinutes: 45,
+    assignedClasses: [],
+    createdAt: '2026-01-18T08:00:00.000Z',
+    questions: [
+      {
+        id: 'e12tl-q1',
+        type: 'single_choice',
+        grade: 12,
+        topic: 'Vật lí nhiệt',
+        prompt: 'Hệ thức nào sau đây diễn tả đúng Định luật I Nhiệt động lực học?',
+        options: ['$\\Delta U = A - Q$', '$\\Delta U = A + Q$', '$\\Delta U = Q - A$', '$\\Delta U = A \\cdot Q$'],
+        correctIndex: 1,
+        explanation: 'Theo quy ước chương trình GDPT mới: $\\Delta U = A + Q$ ($Q > 0$ nhận nhiệt, $A > 0$ nhận công).',
+      },
+      {
+        id: 'e12tl-q2',
+        type: 'single_choice',
+        grade: 12,
+        topic: 'Khí lí tưởng',
+        prompt: 'Trong hệ tọa độ $(p, T)$, đường đẳng tích của một lượng khí lí tưởng xác định có dạng là:',
+        options: [
+          'Đường thẳng kéo dài qua gốc tọa độ $O$.',
+          'Đường hypebol.',
+          'Đường thẳng song song trục $OT$.',
+          'Đường parabol.',
+        ],
+        correctIndex: 0,
+        explanation: 'Quá trình đẳng tích: $\\frac{p}{T} = \\text{const} \\Rightarrow p$ tỉ lệ thuận với $T$, nên đồ thị là đường thẳng kéo dài đi qua gốc tọa độ.',
+      },
+      {
+        id: 'e12tl-q3',
+        type: 'single_choice',
+        grade: 12,
+        topic: 'Từ trường',
+        prompt: 'Đơn vị của cảm ứng từ $B$ trong hệ SI là:',
+        options: ['Weber (Wb)', 'Tesla (T)', 'Ampe (A)', 'Volt (V)'],
+        correctIndex: 1,
+        explanation: 'Cảm ứng từ $B$ có đơn vị chuẩn SI là Tesla (kí hiệu T).',
+      },
+      {
+        id: 'e12tl-q4',
+        type: 'single_choice',
+        grade: 12,
+        topic: 'Khí lí tưởng',
+        prompt: 'Ở nhiệt độ $27^\\circ\\text{C}$, nhiệt độ tuyệt đối tương ứng trên thang Kelvin (lấy $T = t + 273$) là:',
+        options: ['$246\\text{ K}$', '$273\\text{ K}$', '$300\\text{ K}$', '$327\\text{ K}$'],
+        correctIndex: 2,
+        explanation: '$T = 27 + 273 = 300\\text{ K}$.',
+      },
+      {
+        id: 'e12tl-q5',
+        type: 'true_false',
+        grade: 12,
+        topic: 'Nhiệt chuyển thể',
+        prompt: 'Đun nóng đều một khối nước đá có khối lượng $m = 1\\text{ kg}$ từ $-10^\\circ\\text{C}$ đến $100^\\circ\\text{C}$ ở áp suất chuẩn $1\\text{ atm}$:',
+        statements: [
+          { id: 'a', text: 'Trong giai đoạn nước đá đang nóng chảy ở $0^\\circ\\text{C}$, nhiệt độ không đổi.', isTrue: true },
+          { id: 'b', text: 'Nội năng của nước đá không thay đổi trong quá trình nóng chảy.', isTrue: false },
+          { id: 'c', text: 'Nhiệt lượng cần để đun $1\\text{ kg}$ nước lỏng từ $0^\\circ\\text{C}$ lên $100^\\circ\\text{C}$ là $420\\text{ kJ}$ (biết $c = 4200\\text{ J/(kg.K)}$).', isTrue: true },
+          { id: 'd', text: 'Khi nước sôi ở $100^\\circ\\text{C}$, tiếp tục cung cấp nhiệt sẽ làm nước hóa hơi ở nhiệt độ không đổi.', isTrue: true },
+        ],
+        explanation:
+          'a) Đúng. b) Sai: nước đá vẫn nhận nhiệt nên thế năng tương tác phân tử tăng $\\Rightarrow$ nội năng tăng. c) Đúng: $Q = 1 \\cdot 4200 \\cdot 100 = 420\\text{ kJ}$. d) Đúng.',
+      },
+      {
+        id: 'e12tl-q6',
+        type: 'short_answer',
+        grade: 12,
+        topic: 'Phương trình trạng thái',
+        prompt: 'Một lượng khí lí tưởng có thể tích $V_1 = 5\\text{ lít}$ ở $p_1 = 2\\text{ atm}$ và $T_1 = 300\\text{ K}$. Nếu nén khí xuống $V_2 = 2\\text{ lít}$ ở $T_2 = 360\\text{ K}$ thì áp suất $p_2$ bằng bao nhiêu atm?',
+        correctValue: 6,
+        tolerance: 0.05,
+        unit: 'atm',
+        explanation: '$p_2 = p_1 \\frac{V_1}{V_2} \\frac{T_2}{T_1} = 2 \\cdot \\frac{5}{2} \\cdot \\frac{360}{300} = 6\\text{ atm}$.',
+      },
+      {
+        id: 'e12tl-q7',
+        type: 'essay',
+        grade: 12,
+        topic: 'Định luật I NĐLH',
+        maxPoints: 1.5,
+        prompt:
+          'Một khối khí trong xi-lanh nhận nhiệt lượng $Q = 500\\text{ J}$ đồng thời bị ngoại lực nén vào thực hiện công $200\\text{ J}$ lên khối khí. Hãy xác định dấu của $Q$ và $A$, tính độ biến thiên nội năng $\\Delta U$ và giải thích nhiệt độ khối khí tăng hay giảm.',
+        sampleAnswer:
+          'Khí nhận nhiệt $\\Rightarrow Q = +500\\text{ J}$. Khí nhận công (bị nén) $\\Rightarrow A = +200\\text{ J}$. Theo Định luật I NĐLH: $\\Delta U = A + Q = 200 + 500 = +700\\text{ J} > 0$. Do nội năng tăng nên động năng trung bình phân tử tăng, nhiệt độ khí tăng.',
+        explanation:
+          'Biểu điểm gợi ý: Xác định đúng dấu $Q = +500\\text{ J}$ và $A = +200\\text{ J}$ (0,5đ); Tính đúng $\\Delta U = +700\\text{ J}$ (0,5đ); Giải thích đúng nội năng tăng dẫn đến nhiệt độ tăng (0,5đ).',
+      },
+      {
+        id: 'e12tl-q8',
+        type: 'essay',
+        grade: 12,
+        topic: 'Cảm ứng điện từ',
+        maxPoints: 1.5,
+        prompt:
+          'Một khung dây phẳng gồm $N = 200$ vòng, diện tích mỗi vòng $S = 25\\text{ cm}^2$ đặt vuông góc với từ trường đều. Cảm ứng từ tăng đều từ $0,2\\text{ T}$ lên $0,8\\text{ T}$ trong thời gian $0,05\\text{ s}$. Trình bày đầy đủ các bước tính độ lớn suất điện động cảm ứng xuất hiện trong khung và cho biết dòng điện cảm ứng chạy qua khung nếu điện trở khung là $R = 3\\text{ }\\Omega$.',
+        sampleAnswer:
+          'Đổi $S = 25\\times 10^{-4}\\text{ m}^2 = 2,5\\times 10^{-3}\\text{ m}^2$, $\\alpha = 0^\\circ \\Rightarrow \\cos\\alpha = 1$. Độ lớn suất điện động cảm ứng: $|e_c| = N S \\frac{|\\Delta B|}{\\Delta t} = 200 \\cdot 2,5\\times 10^{-3} \\cdot \\frac{0,8 - 0,2}{0,05} = 6\\text{ V}$. Cường độ dòng điện cảm ứng: $I_c = \\frac{|e_c|}{R} = \\frac{6}{3} = 2\\text{ A}$.',
+        explanation:
+          'Biểu điểm gợi ý: Đổi đúng đơn vị $S$ (0,25đ); Viết đúng công thức Faraday (0,25đ); Tính đúng $|e_c| = 6\\text{ V}$ (0,5đ); Tính đúng $I_c = 2\\text{ A}$ (0,5đ).',
+      },
+    ],
+  },
 ];

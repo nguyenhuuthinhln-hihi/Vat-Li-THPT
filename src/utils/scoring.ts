@@ -1,5 +1,6 @@
 import type {
   AnswerMap,
+  EssayQuestion,
   Exam,
   ExamAttempt,
   ExamMode,
@@ -9,15 +10,17 @@ import type {
   SingleChoiceQuestion,
   TrueFalseAnswer,
   TrueFalseQuestion,
+  UserAccount,
   UserAnswer,
 } from '../types';
 
 /**
- * Trọng số chuẩn cấu trúc đề thi tốt nghiệp THPT từ năm 2025 (Bộ GD&ĐT):
- * - Phần I (Trắc nghiệm 4 lựa chọn): 0.25 điểm / câu
- * - Phần II (Trắc nghiệm Đúng/Sai 4 ý): tối đa 1.0 điểm / câu (1 ý đúng: 0.1, 2 ý: 0.25, 3 ý: 0.5, 4 ý: 1.0)
- * - Phần III (Trả lời ngắn): 0.5 điểm / câu (hoặc 0.25 tuỳ đề, ở đây dùng 0.5 để cân đối đề ngắn)
- * Sau đó quy đổi tuyến tính về thang điểm 10 chính xác đến 2 chữ số thập phân.
+ * Trọng số chuẩn cấu trúc đề thi tốt nghiệp THPT (Bộ GD&ĐT) + Tự luận:
+ * - Phần I (Trắc nghiệm 4 lựa chọn): 0.25
+ * - Phần II (Trắc nghiệm Đúng/Sai 4 ý): 1.0 (1 ý: 10%, 2 ý: 25%, 3 ý: 50%, 4 ý: 100%)
+ * - Phần III (Trả lời ngắn): 0.5
+ * - Phần IV (Tự luận): lấy theo `maxPoints` của câu hỏi (mặc định 2.0)
+ * Sau đó quy đổi tuyến tính toàn bộ câu hỏi về thang điểm 10 chính xác đến 2 chữ số thập phân.
  */
 export function getQuestionRawWeight(question: Question): number {
   switch (question.type) {
@@ -27,6 +30,8 @@ export function getQuestionRawWeight(question: Question): number {
       return 1.0;
     case 'short_answer':
       return 0.5;
+    case 'essay':
+      return Math.max(0.25, question.maxPoints || 2.0);
   }
 }
 
@@ -37,7 +42,6 @@ export function parseVietnameseNumber(raw: string): number | null {
     .replace(/,/g, '.')
     .replace(/−/g, '-');
   if (!cleaned) return null;
-  // Extract leading numeric token if user appended unit like "2,5 m/s"
   const match = cleaned.match(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/);
   if (!match) return null;
   const val = Number(match[0]);
@@ -85,7 +89,6 @@ export function evaluateQuestion(
       }
     }
 
-    // Quy tắc chấm điểm chuẩn Bộ GD&ĐT 2025: 1 ý = 10%, 2 ý = 25%, 3 ý = 50%, 4 ý = 100%
     const ratioByCount = [0, 0.1, 0.25, 0.5, 1.0];
     const ratio = ratioByCount[correctSubCount] ?? 0;
     const earnedPoints = scaledMaxPoints * ratio;
@@ -103,24 +106,43 @@ export function evaluateQuestion(
     };
   }
 
-  // short_answer
-  const q = question as ShortAnswerQuestion;
-  const rawStr = typeof answer === 'string' ? answer : '';
-  const parsed = parseVietnameseNumber(rawStr);
-  const isAnswered = rawStr.trim().length > 0;
-  const tol = Math.max(0, q.tolerance ?? 0.01);
-  const isCorrect = parsed !== null && Math.abs(parsed - q.correctValue) <= tol + 1e-9;
+  if (question.type === 'short_answer') {
+    const q = question as ShortAnswerQuestion;
+    const rawStr = typeof answer === 'string' ? answer : '';
+    const parsed = parseVietnameseNumber(rawStr);
+    const isAnswered = rawStr.trim().length > 0;
+    const tol = Math.max(0, q.tolerance ?? 0.01);
+    const isCorrect = parsed !== null && Math.abs(parsed - q.correctValue) <= tol + 1e-9;
 
+    return {
+      questionId: q.id,
+      questionType: q.type,
+      maxPoints: scaledMaxPoints,
+      earnedPoints: isCorrect ? scaledMaxPoints : 0,
+      isFullyCorrect: isCorrect,
+      isPartiallyCorrect: false,
+      isAnswered,
+      userAnswer: rawStr,
+    };
+  }
+
+  // essay
+  const q = question as EssayQuestion;
+  const rawStr = typeof answer === 'string' ? answer : '';
   return {
     questionId: q.id,
-    questionType: q.type,
+    questionType: 'essay',
     maxPoints: scaledMaxPoints,
-    earnedPoints: isCorrect ? scaledMaxPoints : 0,
-    isFullyCorrect: isCorrect,
+    earnedPoints: 0,
+    isFullyCorrect: false,
     isPartiallyCorrect: false,
-    isAnswered,
+    isAnswered: rawStr.trim().length > 0,
     userAnswer: rawStr,
   };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }
 
 export function gradeExam(params: {
@@ -129,22 +151,32 @@ export function gradeExam(params: {
   mode: ExamMode;
   startedAt: string;
   durationSeconds: number;
+  student: UserAccount;
 }): {
   attempt: ExamAttempt;
   wrongQuestions: Question[];
   correctQuestionIds: string[];
 } {
-  const { exam, answers, mode, startedAt, durationSeconds } = params;
+  const { exam, answers, mode, startedAt, durationSeconds, student } = params;
   const totalRawWeight = exam.questions.reduce((acc, q) => acc + getQuestionRawWeight(q), 0);
   const scale = totalRawWeight > 0 ? 10 / totalRawWeight : 0;
 
   const results: QuestionResult[] = exam.questions.map((q) => {
-    const scaledMax = getQuestionRawWeight(q) * scale;
+    const scaledMax = round2(getQuestionRawWeight(q) * scale);
     return evaluateQuestion(q, answers[q.id], scaledMax);
   });
 
-  const rawScore10 = results.reduce((sum, r) => sum + r.earnedPoints, 0);
-  const score10 = Math.min(10, Math.round(rawScore10 * 100) / 100);
+  const hasEssay = exam.questions.some((q) => q.type === 'essay');
+  const objectiveRaw = results
+    .filter((r) => r.questionType !== 'essay')
+    .reduce((sum, r) => sum + r.earnedPoints, 0);
+  const essayMaxRaw = results
+    .filter((r) => r.questionType === 'essay')
+    .reduce((sum, r) => sum + r.maxPoints, 0);
+
+  const objectiveScore = Math.min(10, round2(objectiveRaw));
+  const essayMaxScore = Math.min(10, round2(essayMaxRaw));
+  const score10 = objectiveScore;
 
   let fullyCorrectCount = 0;
   let partialCount = 0;
@@ -154,6 +186,10 @@ export function gradeExam(params: {
 
   results.forEach((res, idx) => {
     const q = exam.questions[idx];
+    if (q.type === 'essay') {
+      // Essay questions are graded by teacher; do not auto-flag as wrong in wrongBook
+      return;
+    }
     if (res.isFullyCorrect) {
       fullyCorrectCount += 1;
       correctQuestionIds.push(q.id);
@@ -172,10 +208,21 @@ export function gradeExam(params: {
     examTitle: exam.title,
     grade: exam.grade,
     mode,
+    studentId: student.id,
+    studentName: student.fullName,
+    studentUsername: student.username,
+    studentClass: student.className,
     startedAt,
     finishedAt: new Date().toISOString(),
     durationSeconds: Math.max(1, Math.round(durationSeconds)),
+    hasEssay,
+    status: hasEssay ? 'pending_grading' : 'graded',
+    objectiveScore,
+    essayMaxScore,
+    essayScore: 0,
     score10,
+    manualScoreOverride: null,
+    teacherComment: '',
     totalQuestions: exam.questions.length,
     fullyCorrectCount,
     partialCount,
@@ -184,6 +231,55 @@ export function gradeExam(params: {
   };
 
   return { attempt, wrongQuestions, correctQuestionIds };
+}
+
+export function applyTeacherGrading(
+  attempt: ExamAttempt,
+  params: {
+    essayScores: Record<string, number>;
+    essayNotes: Record<string, string>;
+    manualScoreOverride: number | null;
+    teacherComment: string;
+    gradedBy: string;
+  },
+): ExamAttempt {
+  let essayTotal = 0;
+  const updatedResults: QuestionResult[] = attempt.results.map((r) => {
+    if (r.questionType !== 'essay') return r;
+    const raw = params.essayScores[r.questionId];
+    const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(r.maxPoints, round2(raw))) : 0;
+    essayTotal += clamped;
+    return {
+      ...r,
+      earnedPoints: clamped,
+      teacherScore: clamped,
+      teacherNote: params.essayNotes[r.questionId] ?? '',
+      isFullyCorrect: clamped >= r.maxPoints - 0.01 && r.maxPoints > 0,
+      isPartiallyCorrect: clamped > 0 && clamped < r.maxPoints - 0.01,
+    };
+  });
+
+  const essayScore = round2(essayTotal);
+  const autoSum = Math.min(10, round2(attempt.objectiveScore + essayScore));
+  const finalScore =
+    params.manualScoreOverride !== null && Number.isFinite(params.manualScoreOverride)
+      ? Math.max(0, Math.min(10, round2(params.manualScoreOverride)))
+      : autoSum;
+
+  return {
+    ...attempt,
+    results: updatedResults,
+    essayScore,
+    manualScoreOverride:
+      params.manualScoreOverride !== null && Number.isFinite(params.manualScoreOverride)
+        ? Math.max(0, Math.min(10, round2(params.manualScoreOverride)))
+        : null,
+    score10: finalScore,
+    teacherComment: params.teacherComment.trim(),
+    gradedBy: params.gradedBy,
+    gradedAt: new Date().toISOString(),
+    status: 'graded',
+  };
 }
 
 export function isQuestionAnswered(question: Question, answer: UserAnswer | undefined): boolean {

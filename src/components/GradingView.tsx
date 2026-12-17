@@ -1,0 +1,629 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  FileSpreadsheet,
+  MessageSquareText,
+  PenLine,
+  Save,
+  Search,
+  Sparkles,
+} from 'lucide-react';
+import type { EssayQuestion, Exam, ExamAttempt, UserAccount } from '../types';
+import { applyTeacherGrading, formatDuration } from '../utils/scoring';
+import { MathText } from './MathText';
+
+interface GradingViewProps {
+  attempts: ExamAttempt[];
+  allExams: Exam[];
+  currentTeacher: UserAccount;
+  onSaveGradedAttempt: (updated: ExamAttempt) => void;
+}
+
+function downloadCsv(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export const GradingView: React.FC<GradingViewProps> = ({
+  attempts,
+  allExams,
+  currentTeacher,
+  onSaveGradedAttempt,
+}) => {
+  const [examFilter, setExamFilter] = useState('all');
+  const [classFilter, setClassFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending_grading' | 'graded'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    const firstPending = attempts.find((a) => a.status === 'pending_grading');
+    return firstPending?.id || attempts[0]?.id || '';
+  });
+
+  // Editor state synced when selecting a submission
+  const [essayScores, setEssayScores] = useState<Record<string, string>>({});
+  const [essayNotes, setEssayNotes] = useState<Record<string, string>>({});
+  const [manualOverride, setManualOverride] = useState<string>('');
+  const [teacherComment, setTeacherComment] = useState<string>('');
+  const [savedBanner, setSavedBanner] = useState<string>('');
+
+  const examMap = useMemo(() => {
+    const map = new Map<string, Exam>();
+    allExams.forEach((e) => map.set(e.id, e));
+    return map;
+  }, [allExams]);
+
+  const distinctClasses = useMemo(() => {
+    const set = new Set<string>();
+    attempts.forEach((a) => {
+      if (a.studentClass) set.add(a.studentClass);
+    });
+    return Array.from(set).sort();
+  }, [attempts]);
+
+  const distinctExams = useMemo(() => {
+    const map = new Map<string, string>();
+    attempts.forEach((a) => map.set(a.examId, a.examTitle));
+    return Array.from(map.entries());
+  }, [attempts]);
+
+  const filteredAttempts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return attempts.filter((a) => {
+      if (examFilter !== 'all' && a.examId !== examFilter) return false;
+      if (classFilter !== 'all' && a.studentClass !== classFilter) return false;
+      if (statusFilter !== 'all' && a.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        a.studentName.toLowerCase().includes(q) ||
+        a.studentUsername.toLowerCase().includes(q) ||
+        a.examTitle.toLowerCase().includes(q) ||
+        a.studentClass.toLowerCase().includes(q)
+      );
+    });
+  }, [attempts, examFilter, classFilter, statusFilter, searchQuery]);
+
+  const activeAttempt = useMemo(() => {
+    return (
+      filteredAttempts.find((a) => a.id === selectedId) ||
+      attempts.find((a) => a.id === selectedId) ||
+      filteredAttempts[0] ||
+      null
+    );
+  }, [filteredAttempts, attempts, selectedId]);
+
+  const loadSubmissionIntoEditor = (att: ExamAttempt) => {
+    setSelectedId(att.id);
+    const scores: Record<string, string> = {};
+    const notes: Record<string, string> = {};
+    att.results
+      .filter((r) => r.questionType === 'essay')
+      .forEach((r) => {
+        scores[r.questionId] =
+          typeof r.teacherScore === 'number' ? String(r.teacherScore) : String(r.earnedPoints || 0);
+        notes[r.questionId] = r.teacherNote || '';
+      });
+    setEssayScores(scores);
+    setEssayNotes(notes);
+    setManualOverride(
+      typeof att.manualScoreOverride === 'number' ? String(att.manualScoreOverride) : '',
+    );
+    setTeacherComment(att.teacherComment || '');
+    setSavedBanner('');
+  };
+
+  // Initialize editor for initial activeAttempt if empty
+  React.useEffect(() => {
+    if (activeAttempt) {
+      loadSubmissionIntoEditor(activeAttempt);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeAttempt?.id]);
+
+  const stats = useMemo(() => {
+    const total = filteredAttempts.length;
+    const pending = filteredAttempts.filter((a) => a.status === 'pending_grading').length;
+    const graded = total - pending;
+    const avg =
+      total > 0 ? filteredAttempts.reduce((s, a) => s + a.score10, 0) / total : null;
+    return { total, pending, graded, avg };
+  }, [filteredAttempts]);
+
+  const handleSaveGrade = () => {
+    if (!activeAttempt) return;
+    const numericEssayScores: Record<string, number> = {};
+    Object.entries(essayScores).forEach(([qid, val]) => {
+      const n = Number(val.replace(',', '.'));
+      numericEssayScores[qid] = Number.isFinite(n) ? n : 0;
+    });
+
+    const parsedManual =
+      manualOverride.trim() !== '' ? Number(manualOverride.replace(',', '.')) : null;
+    const manualScoreOverride =
+      parsedManual !== null && Number.isFinite(parsedManual) ? parsedManual : null;
+
+    const updated = applyTeacherGrading(activeAttempt, {
+      essayScores: numericEssayScores,
+      essayNotes,
+      manualScoreOverride,
+      teacherComment,
+      gradedBy: currentTeacher.fullName,
+    });
+
+    onSaveGradedAttempt(updated);
+    setSavedBanner(
+      `Đã lưu điểm (${updated.score10.toFixed(2)}/10) và nhận xét cho ${updated.studentName}!`,
+    );
+  };
+
+  const handleExportScoreboardCsv = () => {
+    const headers = [
+      'STT',
+      'Họ và tên',
+      'Tên đăng nhập',
+      'Lớp',
+      'Đề thi',
+      'Điểm tự động',
+      'Điểm tự luận',
+      'Điểm tổng (thang 10)',
+      'Trạng thái',
+      'Thời gian làm',
+      'Nhận xét giáo viên',
+      'Ngày nộp',
+    ];
+    const rows = filteredAttempts.map((a, idx) => [
+      String(idx + 1),
+      `"${a.studentName.replace(/"/g, '""')}"`,
+      a.studentUsername,
+      `"${a.studentClass}"`,
+      `"${a.examTitle.replace(/"/g, '""')}"`,
+      a.objectiveScore.toFixed(2),
+      a.essayScore.toFixed(2),
+      a.score10.toFixed(2),
+      a.status === 'graded' ? 'Đã chấm' : 'Chưa chấm',
+      formatDuration(a.durationSeconds),
+      `"${(a.teacherComment || '').replace(/"/g, '""')}"`,
+      `"${new Date(a.finishedAt).toLocaleString('vi-VN')}"`,
+    ]);
+    const csv = '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    downloadCsv(
+      `bang-diem-lop-${classFilter === 'all' ? 'tat-ca' : classFilter}.csv`,
+      csv,
+    );
+  };
+
+  const activeExamObj = activeAttempt ? examMap.get(activeAttempt.examId) : undefined;
+  const essayResults = activeAttempt
+    ? activeAttempt.results.filter((r) => r.questionType === 'essay')
+    : [];
+
+  const liveEssaySum = useMemo(() => {
+    return essayResults.reduce((sum, r) => {
+      const n = Number((essayScores[r.questionId] || '0').replace(',', '.'));
+      const clamped = Number.isFinite(n) ? Math.max(0, Math.min(r.maxPoints, n)) : 0;
+      return sum + clamped;
+    }, 0);
+  }, [essayResults, essayScores]);
+
+  const previewFinalScore = useMemo(() => {
+    if (!activeAttempt) return 0;
+    if (manualOverride.trim() !== '') {
+      const n = Number(manualOverride.replace(',', '.'));
+      if (Number.isFinite(n)) return Math.max(0, Math.min(10, n));
+    }
+    return Math.min(10, Math.round((activeAttempt.objectiveScore + liveEssaySum) * 100) / 100);
+  }, [activeAttempt, liveEssaySum, manualOverride]);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            Chấm bài &amp; Thống kê lớp học
+          </h1>
+          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
+            Theo dõi toàn bộ bài nộp của học sinh, chấm câu Tự luận, điều chỉnh điểm tổng, viết nhận xét và xuất bảng điểm CSV.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExportScoreboardCsv}
+          disabled={filteredAttempts.length === 0}
+          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold disabled:opacity-40 cursor-pointer shrink-0"
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Xuất bảng điểm lớp (.CSV)
+        </button>
+      </div>
+
+      {/* Stats */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <div className="text-xs font-semibold text-slate-500">Tổng bài nộp</div>
+          <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
+            {stats.total}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <div className="text-xs font-semibold text-slate-500">Chờ chấm tự luận</div>
+          <div className="mt-1 text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+            {stats.pending}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <div className="text-xs font-semibold text-slate-500">Đã hoàn tất chấm</div>
+          <div className="mt-1 text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            {stats.graded}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+          <div className="text-xs font-semibold text-slate-500">Điểm TB (theo lọc)</div>
+          <div className="mt-1 text-2xl font-extrabold text-indigo-600 dark:text-indigo-400">
+            {stats.avg !== null ? stats.avg.toFixed(2) : '—'}
+          </div>
+        </div>
+      </div>
+
+      {/* Filter Toolbar */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center gap-3">
+        <select
+          value={examFilter}
+          onChange={(e) => setExamFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold max-w-[260px]"
+        >
+          <option value="all">Tất cả đề thi</option>
+          {distinctExams.map(([id, title]) => (
+            <option key={id} value={id}>
+              {title}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={classFilter}
+          onChange={(e) => setClassFilter(e.target.value)}
+          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+        >
+          <option value="all">Tất cả lớp</option>
+          {distinctClasses.map((cls) => (
+            <option key={cls} value={cls}>
+              Lớp {cls}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={statusFilter}
+          onChange={(e) =>
+            setStatusFilter(e.target.value as 'all' | 'pending_grading' | 'graded')
+          }
+          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+        >
+          <option value="all">Mọi trạng thái</option>
+          <option value="pending_grading">Chưa chấm</option>
+          <option value="graded">Đã chấm</option>
+        </select>
+
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Tìm học sinh, lớp, đề thi..."
+            className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm"
+          />
+        </div>
+      </div>
+
+      {/* Main Split Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left List of Submissions */}
+        <aside className="lg:col-span-5 space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+          {filteredAttempts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-8 text-center">
+              <ClipboardCheck className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+              <p className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                Chưa có bài nộp nào khớp bộ lọc
+              </p>
+            </div>
+          ) : (
+            filteredAttempts.map((att) => {
+              const isSelected = activeAttempt?.id === att.id;
+              return (
+                <button
+                  key={att.id}
+                  type="button"
+                  onClick={() => loadSubmissionIntoEditor(att)}
+                  className={`w-full text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                    isSelected
+                      ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-500/15 ring-1 ring-indigo-500/30'
+                      : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-bold text-sm text-slate-900 dark:text-white">
+                        {att.studentName}{' '}
+                        <span className="ml-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                          {att.studentClass}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                        {att.examTitle}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono text-base font-extrabold text-indigo-600 dark:text-indigo-400">
+                        {att.score10.toFixed(2)}
+                      </div>
+                      <span
+                        className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          att.status === 'pending_grading'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                        }`}
+                      >
+                        {att.status === 'pending_grading' ? 'Chưa chấm' : 'Đã chấm'}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      Tự động: {att.objectiveScore.toFixed(2)}
+                      {att.hasEssay ? ` · Tự luận: ${att.essayScore.toFixed(2)}/${att.essayMaxScore.toFixed(2)}` : ''}
+                    </span>
+                    <span>
+                      {new Date(att.finishedAt).toLocaleString('vi-VN', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </aside>
+
+        {/* Right Grading Detail Panel */}
+        <section className="lg:col-span-7">
+          {activeAttempt ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs space-y-5">
+              {/* Student & Attempt Header */}
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
+                      Lớp {activeAttempt.studentClass}
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                        activeAttempt.status === 'pending_grading'
+                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      }`}
+                    >
+                      {activeAttempt.status === 'pending_grading' ? 'Chờ giáo viên chấm' : 'Đã chấm điểm'}
+                    </span>
+                  </div>
+                  <h2 className="mt-2 text-lg font-extrabold text-slate-900 dark:text-white">
+                    {activeAttempt.studentName}{' '}
+                    <span className="font-mono text-xs font-normal text-slate-500">
+                      (@{activeAttempt.studentUsername})
+                    </span>
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+                    {activeAttempt.examTitle}
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <div className="text-xs font-semibold text-slate-500">Điểm tổng dự kiến</div>
+                  <div className="text-3xl font-extrabold font-mono text-indigo-600 dark:text-indigo-400">
+                    {previewFinalScore.toFixed(2)}
+                    <span className="text-sm text-slate-400 font-sans">/10</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1 text-[11px] text-slate-500 mt-0.5">
+                    <Clock className="w-3 h-3" /> {formatDuration(activeAttempt.durationSeconds)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Objective Summary */}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+                <div>
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    Phần chấm tự động (Trắc nghiệm, Đúng/Sai, Trả lời ngắn):
+                  </span>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    Đúng trọn: {activeAttempt.fullyCorrectCount} · Đúng 1 phần: {activeAttempt.partialCount} · Sai: {activeAttempt.wrongCount}
+                  </div>
+                </div>
+                <div className="font-mono text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+                  {activeAttempt.objectiveScore.toFixed(2)} đ
+                </div>
+              </div>
+
+              {/* Essay Questions Grading */}
+              {essayResults.length > 0 ? (
+                <div className="space-y-4">
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                    <PenLine className="w-4 h-4 text-indigo-500" />
+                    Chấm điểm phần Tự luận ({essayResults.length} câu · tối đa{' '}
+                    {activeAttempt.essayMaxScore.toFixed(2)} đ)
+                  </h3>
+
+                  {essayResults.map((res, idx) => {
+                    const qObj = activeExamObj?.questions.find(
+                      (q) => q.id === res.questionId,
+                    ) as EssayQuestion | undefined;
+                    const studentAnswerText =
+                      typeof res.userAnswer === 'string' && res.userAnswer.trim()
+                        ? res.userAnswer
+                        : '(Học sinh bỏ trống câu này)';
+
+                    return (
+                      <div
+                        key={res.questionId}
+                        className="rounded-2xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/30 dark:bg-indigo-950/20 p-4 space-y-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">
+                            Câu tự luận {idx + 1}
+                          </span>
+                          <span className="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                            Tối đa: {res.maxPoints.toFixed(2)} điểm
+                          </span>
+                        </div>
+
+                        {qObj && (
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
+                            <MathText text={qObj.prompt} />
+                          </div>
+                        )}
+
+                        {/* Student Response */}
+                        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3.5 space-y-1">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            Bài làm của học sinh:
+                          </div>
+                          <div className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+                            <MathText text={studentAnswerText} />
+                          </div>
+                        </div>
+
+                        {/* Sample Answer / Rubric */}
+                        {qObj?.sampleAnswer && (
+                          <div className="rounded-xl bg-emerald-50/60 dark:bg-emerald-500/10 border border-emerald-200/70 dark:border-emerald-500/20 p-3 text-xs text-emerald-900 dark:text-emerald-200">
+                            <strong className="inline-flex items-center gap-1 mb-1">
+                              <Sparkles className="w-3.5 h-3.5" /> Đáp án mẫu / Biểu điểm:
+                            </strong>
+                            <div>
+                              <MathText text={qObj.sampleAnswer} />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Teacher Score & Per-question Note */}
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 pt-1">
+                          <div className="sm:col-span-4">
+                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                              Điểm chấm (0 – {res.maxPoints.toFixed(2)})
+                            </label>
+                            <input
+                              type="number"
+                              step="0.05"
+                              min={0}
+                              max={res.maxPoints}
+                              value={essayScores[res.questionId] ?? '0'}
+                              onChange={(e) =>
+                                setEssayScores((prev) => ({
+                                  ...prev,
+                                  [res.questionId]: e.target.value,
+                                }))
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm font-bold"
+                            />
+                          </div>
+                          <div className="sm:col-span-8">
+                            <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                              Ghi chú riêng cho câu này (tùy chọn)
+                            </label>
+                            <input
+                              type="text"
+                              value={essayNotes[res.questionId] ?? ''}
+                              onChange={(e) =>
+                                setEssayNotes((prev) => ({
+                                  ...prev,
+                                  [res.questionId]: e.target.value,
+                                }))
+                              }
+                              placeholder="VD: Trình bày rõ ràng, thiếu đơn vị ở dòng cuối (-0.25đ)..."
+                              className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500 italic">
+                  Bài làm này không có câu Tự luận. Bạn vẫn có thể điều chỉnh điểm tổng hoặc viết lời phê gửi học sinh bên dưới.
+                </div>
+              )}
+
+              {/* Overall Adjustment & Teacher Comment */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                  <div className="sm:col-span-5">
+                    <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                      Điều chỉnh điểm tổng thủ công (để trống = tự cộng)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.05"
+                      min={0}
+                      max={10}
+                      value={manualOverride}
+                      onChange={(e) => setManualOverride(e.target.value)}
+                      placeholder={`Tự cộng: ${Math.min(10, activeAttempt.objectiveScore + liveEssaySum).toFixed(2)}`}
+                      className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-sm font-bold"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-slate-400 mb-1.5">
+                    <MessageSquareText className="w-3.5 h-3.5 text-indigo-500" />
+                    Nhận xét chi tiết của giáo viên (học sinh sẽ thấy ở trang kết quả &amp; Tổng quan)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={teacherComment}
+                    onChange={(e) => setTeacherComment(e.target.value)}
+                    placeholder="Viết lời khen, nhận xét điểm mạnh và kiến thức cần ôn bổ sung..."
+                    className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
+                  />
+                </div>
+
+                {savedBanner && (
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-xs sm:text-sm font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>{savedBanner}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleSaveGrade}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-sm cursor-pointer"
+                  >
+                    <Save className="w-4 h-4" />
+                    Lưu điểm &amp; Trả bài
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center text-slate-500">
+              Chọn một bài nộp ở danh sách bên trái để xem chi tiết và chấm điểm.
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

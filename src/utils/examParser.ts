@@ -1,4 +1,5 @@
 import type {
+  EssayQuestion,
   Exam,
   Grade,
   Question,
@@ -19,27 +20,11 @@ function makeId(prefix: string, idx: number): string {
 }
 
 /**
- * Smart Parser hỗ trợ đồng thời 3 dạng câu hỏi chuẩn GDPT mới từ văn bản dán vào:
- * 1) Trắc nghiệm 4 lựa chọn:
- *    Câu 1: Nội dung...
- *    A. ...
- *    *B. ...  (dấu * đánh dấu đáp án đúng, hoặc dùng dòng "Đáp án: B")
- *    C. ...
- *    D. ...
- *    Lời giải: ...
- *
- * 2) Trắc nghiệm Đúng/Sai (4 ý a, b, c, d):
- *    Câu 2: Nội dung...
- *    *a) Khẳng định đúng (dấu * hoặc (Đ)/(Đúng) ở cuối)
- *    b) Khẳng định sai (hoặc (S)/(Sai))
- *    *c) ...
- *    d) ...
- *    Lời giải: ...
- *
- * 3) Trả lời ngắn:
- *    Câu 3: Tính gia tốc rơi tự do...
- *    Đáp án: 9,8 (hoặc Đáp án: 9.8 ± 0.1 | m/s^2)
- *    Lời giải: ...
+ * Smart Parser hỗ trợ đồng thời 4 dạng câu hỏi từ văn bản dán vào:
+ * 1) Trắc nghiệm 4 lựa chọn (A., B., *C., D.)
+ * 2) Trắc nghiệm Đúng/Sai 4 ý (*a), b), *c), d))
+ * 3) Trả lời ngắn (Đáp án: 75 ± 0,1 | °C)
+ * 4) Tự luận: Thêm `[Tự luận]` hoặc dòng `Tự luận: 2 điểm` (kèm `Lời giải:` / `Gợi ý chấm:`)
  */
 export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResult {
   const warnings: string[] = [];
@@ -48,7 +33,6 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
     return { questions: [], warnings: ['Chưa có nội dung văn bản để phân tích.'] };
   }
 
-  // Split by lines starting with "Câu <n>:" / "Câu <n>." / "Bài <n>:"
   const blockStarts: number[] = [];
   const lines = normalized.split('\n');
   const headerRegex = /^\s*(?:Câu|Bài)\s+\d+\s*[:.)\-]\s*/i;
@@ -74,13 +58,15 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
     const blockLines = lines.slice(startIdx, endIdx);
     const questionNo = b + 1;
 
-    // Extract explanation (Lời giải: / Hướng dẫn:)
-    let explanationLines: string[] = [];
-    let bodyLines: string[] = [];
+    // Extract explanation / sample answer
+    const explanationLines: string[] = [];
+    const bodyLines: string[] = [];
     let inExplanation = false;
 
     for (const line of blockLines) {
-      const expMatch = line.match(/^\s*(?:Lời giải|Hướng dẫn|Giải thích|Giải)\s*[:.]\s*(.*)$/i);
+      const expMatch = line.match(
+        /^\s*(?:Lời giải|Hướng dẫn|Giải thích|Giải|Gợi ý chấm|Đáp án mẫu)\s*[:.]\s*(.*)$/i,
+      );
       if (expMatch) {
         inExplanation = true;
         if (expMatch[1].trim()) explanationLines.push(expMatch[1].trim());
@@ -95,10 +81,25 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
 
     const explanation = explanationLines.filter(Boolean).join('\n') || 'Chưa có lời giải chi tiết.';
 
-    // Detect explicit answer line "Đáp án: ..."
+    // Detect explicit answer line or explicit essay marker
     let explicitAnswerLine = '';
+    let isExplicitEssay = false;
+    let essayPoints = 2;
     const filteredBody: string[] = [];
+
     for (const line of bodyLines) {
+      const essayLineMatch = line.match(
+        /^\s*(?:\[?\s*Tự luận\s*\]?)\s*[:\-]?\s*(?:(\d+(?:[.,]\d+)?)\s*(?:đ|điểm|pt)?)?\s*$/i,
+      );
+      if (essayLineMatch) {
+        isExplicitEssay = true;
+        if (essayLineMatch[1]) {
+          const pts = parseVietnameseNumber(essayLineMatch[1]);
+          if (pts !== null && pts > 0) essayPoints = pts;
+        }
+        continue;
+      }
+
       const ansMatch = line.match(/^\s*(?:Đáp án|ĐA|Trả lời ngắn|Kết quả)\s*[:.]\s*(.+)$/i);
       if (ansMatch) {
         explicitAnswerLine = ansMatch[1].trim();
@@ -107,7 +108,6 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
       }
     }
 
-    // Separate prompt lines vs option lines
     const mcOptionRegex = /^\s*(\*?)\s*([A-D])\s*[.)]\s*(.+)$/;
     const tfOptionRegex = /^\s*(\*?)\s*([a-d])\s*[.)]\s*(.+)$/;
 
@@ -119,6 +119,16 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
       let line = filteredBody[i];
       if (i === 0) {
         line = line.replace(headerRegex, '').trim();
+        // Check inline [Tự luận] or [Tự luận - 2 điểm]
+        const inlineEssay = line.match(/\[\s*Tự luận(?:\s*[-–:]\s*(\d+(?:[.,]\d+)?)\s*(?:đ|điểm)?)?\s*\]/i);
+        if (inlineEssay) {
+          isExplicitEssay = true;
+          if (inlineEssay[1]) {
+            const pts = parseVietnameseNumber(inlineEssay[1]);
+            if (pts !== null && pts > 0) essayPoints = pts;
+          }
+          line = line.replace(inlineEssay[0], '').trim();
+        }
         if (line) promptLines.push(line);
         continue;
       }
@@ -144,7 +154,6 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
       }
 
       if (line.trim()) {
-        // Append multi-line content to last option if already parsing options, else prompt
         if (mcMatches.length > 0) {
           mcMatches[mcMatches.length - 1].text += ' ' + line.trim();
         } else if (tfMatches.length > 0) {
@@ -197,7 +206,7 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
 
       if (correctIndex === -1) {
         correctIndex = 0;
-        warnings.push(`Câu ${questionNo}: Chưa đánh dấu đáp án đúng (*A., *B., ... hoặc "Đáp án: ..."), tạm chọn A.`);
+        warnings.push(`Câu ${questionNo}: Chưa đánh dấu đáp án đúng (*A., *B., ...), tạm chọn A.`);
       }
 
       const q: SingleChoiceQuestion = {
@@ -213,10 +222,9 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
       continue;
     }
 
-    // 2. True/False (4 statements a, b, c, d)
+    // 2. True/False
     if (tfMatches.length >= 2) {
       const ids: Array<'a' | 'b' | 'c' | 'd'> = ['a', 'b', 'c', 'd'];
-      // Optional explicit answer pattern like "Đ-S-Đ-S" or "a-Đ, b-S, c-Đ, d-Đ"
       const explicitFlags: Partial<Record<'a' | 'b' | 'c' | 'd', boolean>> = {};
       if (explicitAnswerLine) {
         const tokens = explicitAnswerLine
@@ -265,9 +273,23 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
       continue;
     }
 
-    // 3. Short Answer
+    // 3. Explicit Essay Question
+    if (isExplicitEssay) {
+      const q: EssayQuestion = {
+        id: makeId('es', questionNo),
+        type: 'essay',
+        prompt,
+        maxPoints: essayPoints,
+        sampleAnswer: explanation,
+        explanation,
+        grade: defaultGrade,
+      };
+      questions.push(q);
+      continue;
+    }
+
+    // 4. Short Answer
     if (explicitAnswerLine) {
-      // Support formats: "2,5" | "2.5 ± 0.05" | "2,5 | m/s" | "2,5 +- 0,1 | cm"
       let numPart = explicitAnswerLine;
       let unit: string | undefined;
       if (explicitAnswerLine.includes('|')) {
@@ -302,7 +324,7 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
     }
 
     warnings.push(
-      `Câu ${questionNo}: Không nhận diện được dạng câu hỏi (cần đáp án A/B/C/D, ý a/b/c/d hoặc dòng "Đáp án: <số>").`,
+      `Câu ${questionNo}: Không nhận diện được dạng câu hỏi (cần đáp án A/B/C/D, ý a/b/c/d, dòng "Đáp án: <số>" hoặc thẻ "[Tự luận]").`,
     );
   }
 
@@ -324,6 +346,9 @@ export function parseExamJsonFile(
       typeof raw.durationMinutes === 'number' && raw.durationMinutes > 0
         ? Math.min(180, Math.round(raw.durationMinutes))
         : 30;
+    const assignedClasses = Array.isArray(raw.assignedClasses)
+      ? raw.assignedClasses.filter((c: unknown): c is string => typeof c === 'string')
+      : [];
 
     if (!Array.isArray(raw.questions) || raw.questions.length === 0) {
       return { ok: false, error: 'Đề thi JSON phải có mảng "questions" chứa ít nhất 1 câu hỏi.' };
@@ -378,6 +403,15 @@ export function parseExamJsonFile(
           unit: typeof item.unit === 'string' ? item.unit : undefined,
           explanation,
         });
+      } else if (item.type === 'essay') {
+        validQuestions.push({
+          id,
+          type: 'essay',
+          prompt: item.prompt,
+          maxPoints: typeof item.maxPoints === 'number' && item.maxPoints > 0 ? item.maxPoints : 2,
+          sampleAnswer: typeof item.sampleAnswer === 'string' ? item.sampleAnswer : explanation,
+          explanation,
+        });
       }
     });
 
@@ -392,6 +426,7 @@ export function parseExamJsonFile(
         description,
         grade,
         durationMinutes,
+        assignedClasses,
         questions: validQuestions,
       },
     };
@@ -416,26 +451,24 @@ Lời giải: Theo định luật II Newton: $a = \\frac{F}{m} = \\frac{6}{2} = 
 
 Câu 3: Một ấm điện cung cấp nhiệt lượng $Q = 420\\text{ kJ}$ làm nóng $2\\text{ kg}$ nước từ $25^\\circ\\text{C}$ lên nhiệt độ cuối $t\\text{ }(^\\circ\\text{C})$. Biết nhiệt dung riêng của nước là $c = 4200\\text{ J/(kg.K)}$ và bỏ qua hao phí nhiệt. Tính nhiệt độ cuối $t$ (theo $^\\circ\\text{C}$).
 Đáp án: 75 ± 0,1 | °C
-Lời giải: Áp dụng công thức $Q = m c \\Delta t \\Rightarrow \\Delta t = \\frac{420000}{2 \\cdot 4200} = 50^\\circ\\text{C}$. Suy ra $t = 25 + 50 = 75^\\circ\\text{C}$.`;
+Lời giải: Áp dụng công thức $Q = m c \\Delta t \\Rightarrow \\Delta t = \\frac{420000}{2 \\cdot 4200} = 50^\\circ\\text{C}$. Suy ra $t = 25 + 50 = 75^\\circ\\text{C}$.
+
+Câu 4: [Tự luận - 2 điểm] Một lượng khí lí tưởng có thể tích $V_1 = 6\\text{ lít}$ ở áp suất $p_1 = 1\\text{ atm}$ và nhiệt độ $t_1 = 27^\\circ\\text{C}$. Người ta nén khí xuống còn $2\\text{ lít}$ đồng thời làm nhiệt độ tăng lên $127^\\circ\\text{C}$. Hãy trình bày chi tiết các bước tính áp suất mới $p_2$ và giải thích vì sao áp suất tăng mạnh.
+Gợi ý chấm: 1) Đổi nhiệt độ sang Kelvin: $T_1 = 300\\text{ K}, T_2 = 400\\text{ K}$ (0,5đ). 2) Viết đúng phương trình trạng thái $\\frac{p_1V_1}{T_1} = \\frac{p_2V_2}{T_2}$ (0,5đ). 3) Thay số đúng ra $p_2 = 4\\text{ atm}$ (0,5đ). 4) Giải thích mật độ phân tử tăng 3 lần và động năng trung bình tăng $4/3$ lần nên số va chạm và xung lực tăng (0,5đ).`;
 
 export const SAMPLE_JSON_TEMPLATE = JSON.stringify(
   {
-    title: 'Đề luyện tập mẫu — Vật lí THPT (File JSON)',
-    description: 'Bộ đề mẫu chuẩn cấu trúc 3 phần: Trắc nghiệm 4 lựa chọn, Đúng/Sai và Trả lời ngắn.',
+    title: 'Đề kiểm tra mẫu đủ 4 dạng câu hỏi (có Tự luận)',
+    description: 'Bộ đề mẫu chuẩn cấu trúc 3 phần trắc nghiệm kèm câu Tự luận chấm tay.',
     grade: 12,
-    durationMinutes: 20,
+    durationMinutes: 30,
+    assignedClasses: ['12A1'],
     questions: [
       {
         id: 'sample_q1',
         type: 'single_choice',
-        prompt:
-          'Trong hệ SI, đơn vị của nhiệt dung riêng $c$ là gì?',
-        options: [
-          '$\\text{J/kg}$',
-          '$\\text{J/(kg.K)}$',
-          '$\\text{J/K}$',
-          '$\\text{W/(m.K)}$',
-        ],
+        prompt: 'Trong hệ SI, đơn vị của nhiệt dung riêng $c$ là gì?',
+        options: ['$\\text{J/kg}$', '$\\text{J/(kg.K)}$', '$\\text{J/K}$', '$\\text{W/(m.K)}$'],
         correctIndex: 1,
         explanation:
           'Từ công thức $Q = m c \\Delta T \\Rightarrow c = \\frac{Q}{m\\Delta T}$, đơn vị chuẩn SI là $\\text{J/(kg.K)}$.',
@@ -452,7 +485,7 @@ export const SAMPLE_JSON_TEMPLATE = JSON.stringify(
           { id: 'd', text: 'Nội năng của khí lí tưởng không thay đổi trong quá trình đẳng nhiệt.', isTrue: true },
         ],
         explanation:
-          'Theo định luật Boyle, $pV = \\text{hằng số}$ nên áp suất tỉ lệ nghịch với thể tích (b sai), đồ thị $(p, V)$ là hypebol (c đúng) và vì $T = \\text{const}$ nên nội năng khí lí tưởng không đổi (d đúng).',
+          'Theo định luật Boyle, $pV = \\text{hằng số}$ nên áp suất tỉ lệ nghịch với thể tích (b sai).',
       },
       {
         id: 'sample_q3',
@@ -462,8 +495,18 @@ export const SAMPLE_JSON_TEMPLATE = JSON.stringify(
         correctValue: 2,
         tolerance: 0.01,
         unit: 'A',
+        explanation: 'Theo định luật Ohm cho toàn mạch: $I = \\frac{\\mathcal{E}}{R + r} = \\frac{12}{5 + 1} = 2\\text{ A}$.',
+      },
+      {
+        id: 'sample_q4',
+        type: 'essay',
+        prompt:
+          'Trình bày định luật I Nhiệt động lực học, quy ước dấu của $A$ và $Q$, rồi tính độ biến thiên nội năng của khối khí khi nó nhận nhiệt lượng $200\\text{ J}$ và nở ra thực hiện công $80\\text{ J}$.',
+        maxPoints: 2,
+        sampleAnswer:
+          '$\\Delta U = A + Q$. Khí nhận nhiệt $Q = +200\\text{ J}$, khí thực hiện công $A = -80\\text{ J} \\Rightarrow \\Delta U = 120\\text{ J}$.',
         explanation:
-          'Theo định luật Ohm cho toàn mạch: $I = \\frac{\\mathcal{E}}{R + r} = \\frac{12}{5 + 1} = 2\\text{ A}$.',
+          'Phát biểu đúng công thức & quy ước dấu (1,0đ); thay đúng dấu $A = -80\\text{ J}, Q = +200\\text{ J}$ và kết luận $\\Delta U = +120\\text{ J}$ (1,0đ).',
       },
     ],
   },
