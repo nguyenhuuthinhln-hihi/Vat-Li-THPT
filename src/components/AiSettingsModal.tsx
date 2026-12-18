@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -7,16 +7,19 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  RefreshCw,
   Save,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import type { GeminiConfig } from '../types';
+import type { GeminiConfig, GeminiModelOption } from '../types';
 import {
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
   geminiAiService,
+  mergeModelDropdownOptions,
+  pickPreferredFallbackModel,
 } from '../services/geminiAi';
 
 interface AiSettingsModalProps {
@@ -34,9 +37,26 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
 }) => {
   const [apiKey, setApiKey] = useState(config.apiKey);
   const [model, setModel] = useState(config.model || DEFAULT_GEMINI_MODEL);
+  const [discoveredModels, setDiscoveredModels] = useState<GeminiModelOption[]>(
+    config.discoveredModels || [],
+  );
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [status, setStatus] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const [status, setStatus] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+
+  const dropdownOptions = useMemo(() => {
+    const merged = mergeModelDropdownOptions(discoveredModels);
+    if (model && !merged.some((m) => m.id === model)) {
+      return [...merged, { id: model, label: `${model} (Đang chọn)`, isFromApi: true }];
+    }
+    return merged;
+  }, [discoveredModels, model]);
+
+  const apiOnlyOptions = useMemo(() => {
+    const presetIds = new Set(GEMINI_MODEL_OPTIONS.map((m) => m.id));
+    return dropdownOptions.filter((m) => !presetIds.has(m.id));
+  }, [dropdownOptions]);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -45,9 +65,52 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
       setStatus({ type: 'err', text: 'Vui lòng nhập Gemini API Key trước khi lưu.' });
       return;
     }
-    onSave({ apiKey: cleanedKey, model: model.trim() || DEFAULT_GEMINI_MODEL });
-    setStatus({ type: 'ok', text: 'Đã lưu cấu hình Gemini AI vào trình duyệt!' });
+    onSave({
+      apiKey: cleanedKey,
+      model: model.trim() || DEFAULT_GEMINI_MODEL,
+      discoveredModels,
+    });
+    setStatus({
+      type: 'ok',
+      text: `Đã lưu cấu hình Gemini AI (model: ${model.trim() || DEFAULT_GEMINI_MODEL})!`,
+    });
     window.setTimeout(() => onClose(), 700);
+  };
+
+  const handleRefreshModels = async () => {
+    const cleanedKey = apiKey.trim();
+    if (!cleanedKey) {
+      setStatus({ type: 'err', text: 'Hãy nhập API Key trước khi tải danh sách model.' });
+      return;
+    }
+    setRefreshingModels(true);
+    setStatus(null);
+    const res = await geminiAiService.fetchAvailableModels(cleanedKey);
+    setRefreshingModels(false);
+
+    if (!res.ok) {
+      setStatus({ type: 'err', text: res.error });
+      return;
+    }
+
+    setDiscoveredModels(res.models);
+    const isCurrentSupported = res.models.some((m) => m.id === model);
+    if (!isCurrentSupported && res.models.length > 0) {
+      const fallback = pickPreferredFallbackModel(res.models);
+      if (fallback) {
+        setModel(fallback);
+        setStatus({
+          type: 'warn',
+          text: `Đã đồng bộ ${res.models.length} model từ Google API. Model "${model}" chưa mở trên key này → tự động chuyển sang "${fallback}". Bấm Lưu để áp dụng.`,
+        });
+        return;
+      }
+    }
+
+    setStatus({
+      type: 'ok',
+      text: `Đã làm mới thành công ${res.models.length} model hỗ trợ generateContent từ API Key của bạn.`,
+    });
   };
 
   const handleTest = async () => {
@@ -61,12 +124,27 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
     const res = await geminiAiService.testConnection({
       apiKey: cleanedKey,
       model: model.trim() || DEFAULT_GEMINI_MODEL,
+      discoveredModels,
     });
     setTesting(false);
-    if (res.ok) {
-      setStatus({ type: 'ok', text: `Kết nối thành công! Phản hồi AI: "${res.reply}"` });
-    } else {
+
+    if (!res.ok) {
       setStatus({ type: 'err', text: res.error });
+      return;
+    }
+
+    setDiscoveredModels(res.availableModels);
+    if (res.fallbackFrom) {
+      setModel(res.modelUsed);
+      setStatus({
+        type: 'warn',
+        text: `Kết nối thành công! Model "${res.fallbackFrom}" chưa kích hoạt trên key này nên đã tự động chuyển dự phòng sang "${res.modelUsed}". Phản hồi: "${res.reply}"`,
+      });
+    } else {
+      setStatus({
+        type: 'ok',
+        text: `Kết nối thành công với model "${res.modelUsed}" (${res.availableModels.length} model khả dụng)! Phản hồi: "${res.reply}"`,
+      });
     }
   };
 
@@ -83,7 +161,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
                 Cài đặt Trợ lý AI (Google Gemini)
               </h2>
               <p className="text-xs text-slate-500">
-                API Key chỉ lưu cục bộ trong trình duyệt, không gửi tới máy chủ trung gian.
+                API Key chỉ lưu cục bộ trong trình duyệt, tự động chọn model dự phòng nếu cần.
               </p>
             </div>
           </div>
@@ -111,8 +189,8 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
           </div>
           <ol className="list-decimal list-inside space-y-0.5 leading-relaxed opacity-90">
             <li>Đăng nhập tài khoản Google tại <strong>aistudio.google.com/apikey</strong>.</li>
-            <li>Bấm <strong>Create API key</strong> → chọn project rồi copy chuỗi bắt đầu bằng <code>AIza...</code>.</li>
-            <li>Dán key vào ô bên dưới và chọn model mặc định <code>gemini-2.5-flash</code>.</li>
+            <li>Bấm <strong>Create API key</strong> → copy chuỗi bắt đầu bằng <code>AIza...</code>.</li>
+            <li>Dán key vào ô dưới, mặc định dùng <code>gemini-4-hydrogen</code> (hoặc bấm làm mới danh sách model từ key).</li>
           </ol>
         </div>
 
@@ -142,28 +220,53 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-              Chọn Model Gemini
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Model Gemini mặc định
+              </label>
+              <button
+                type="button"
+                disabled={refreshingModels || !apiKey.trim()}
+                onClick={() => void handleRefreshModels()}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-40 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${refreshingModels ? 'animate-spin' : ''}`} />
+                Làm mới danh sách model từ API Key
+              </button>
+            </div>
+
             <select
               value={model}
               onChange={(e) => setModel(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
             >
-              {GEMINI_MODEL_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
+              <optgroup label="Model thế hệ mới (Khuyên dùng)">
+                {GEMINI_MODEL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </optgroup>
+              {apiOnlyOptions.length > 0 && (
+                <optgroup label="Model khả dụng trực tiếp từ API Key của bạn">
+                  {apiOnlyOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
           {status && (
             <div
-              className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 ${
+              className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 leading-relaxed ${
                 status.type === 'ok'
                   ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
-                  : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
+                  : status.type === 'warn'
+                    ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300'
+                    : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
               }`}
             >
               {status.type === 'ok' ? (
@@ -180,7 +283,7 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
               <button
                 type="button"
                 disabled={testing || !apiKey.trim()}
-                onClick={handleTest}
+                onClick={() => void handleTest()}
                 className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold disabled:opacity-40 cursor-pointer"
               >
                 {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
@@ -192,6 +295,8 @@ export const AiSettingsModal: React.FC<AiSettingsModalProps> = ({
                   onClick={() => {
                     onClear();
                     setApiKey('');
+                    setDiscoveredModels([]);
+                    setModel(DEFAULT_GEMINI_MODEL);
                     setStatus({ type: 'ok', text: 'Đã xóa API Key khỏi trình duyệt.' });
                   }}
                   className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"

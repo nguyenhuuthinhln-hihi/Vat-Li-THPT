@@ -14,17 +14,20 @@ import {
   KeyRound,
   Loader2,
   PlugZap,
+  RefreshCw,
   Save,
   Sparkles,
   Trash2,
   Unplug,
 } from 'lucide-react';
-import type { FirebaseConfig, GeminiConfig, SyncConnectionState } from '../types';
+import type { FirebaseConfig, GeminiConfig, GeminiModelOption, SyncConnectionState } from '../types';
 import { parseFirebaseConfigInput } from '../services/firebaseSync';
 import {
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
   geminiAiService,
+  mergeModelDropdownOptions,
+  pickPreferredFallbackModel,
 } from '../services/geminiAi';
 
 interface SyncSettingsViewProps {
@@ -89,9 +92,35 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
   // Gemini AI state
   const [aiKey, setAiKey] = useState(geminiConfig.apiKey);
   const [aiModel, setAiModel] = useState(geminiConfig.model || DEFAULT_GEMINI_MODEL);
+  const [discoveredModels, setDiscoveredModels] = useState<GeminiModelOption[]>(
+    geminiConfig.discoveredModels || [],
+  );
   const [showAiKey, setShowAiKey] = useState(false);
   const [aiTesting, setAiTesting] = useState(false);
-  const [aiFeedback, setAiFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [aiRefreshing, setAiRefreshing] = useState(false);
+  const [aiFeedback, setAiFeedback] = useState<{
+    type: 'ok' | 'warn' | 'err';
+    text: string;
+  } | null>(null);
+
+  React.useEffect(() => {
+    setAiKey(geminiConfig.apiKey);
+    setAiModel(geminiConfig.model || DEFAULT_GEMINI_MODEL);
+    setDiscoveredModels(geminiConfig.discoveredModels || []);
+  }, [geminiConfig.apiKey, geminiConfig.model, geminiConfig.discoveredModels]);
+
+  const mergedAiOptions = React.useMemo(() => {
+    const merged = mergeModelDropdownOptions(discoveredModels);
+    if (aiModel && !merged.some((m) => m.id === aiModel)) {
+      return [...merged, { id: aiModel, label: `${aiModel} (Đang chọn)`, isFromApi: true }];
+    }
+    return merged;
+  }, [discoveredModels, aiModel]);
+
+  const apiOnlyAiOptions = React.useMemo(() => {
+    const presetIds = new Set(GEMINI_MODEL_OPTIONS.map((m) => m.id));
+    return mergedAiOptions.filter((m) => !presetIds.has(m.id));
+  }, [mergedAiOptions]);
 
   // Firebase state
   const [configText, setConfigText] = useState<string>(() =>
@@ -106,10 +135,59 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
       setAiFeedback({ type: 'err', text: 'Vui lòng nhập Gemini API Key trước khi lưu.' });
       return;
     }
-    onSaveGeminiConfig({ apiKey: aiKey.trim(), model: aiModel.trim() || DEFAULT_GEMINI_MODEL });
+    const cleanModel = aiModel.trim() || DEFAULT_GEMINI_MODEL;
+    onSaveGeminiConfig({
+      apiKey: aiKey.trim(),
+      model: cleanModel,
+      discoveredModels,
+    });
     setAiFeedback({
       type: 'ok',
-      text: `Đã lưu Gemini API Key & Model (${aiModel}) vào trình duyệt thành công!`,
+      text: `Đã lưu Gemini API Key & Model (${cleanModel}) vào trình duyệt thành công!`,
+    });
+  };
+
+  const handleRefreshAiModels = async () => {
+    if (!aiKey.trim()) {
+      setAiFeedback({ type: 'err', text: 'Hãy dán Gemini API Key trước khi tải danh sách model.' });
+      return;
+    }
+    setAiRefreshing(true);
+    setAiFeedback(null);
+    const res = await geminiAiService.fetchAvailableModels(aiKey.trim());
+    setAiRefreshing(false);
+    if (!res.ok) {
+      setAiFeedback({ type: 'err', text: res.error });
+      return;
+    }
+
+    setDiscoveredModels(res.models);
+    const isSelectedActive = res.models.some((m) => m.id === aiModel);
+    if (!isSelectedActive && res.models.length > 0) {
+      const fallback = pickPreferredFallbackModel(res.models);
+      if (fallback) {
+        setAiModel(fallback);
+        onSaveGeminiConfig({
+          apiKey: aiKey.trim(),
+          model: fallback,
+          discoveredModels: res.models,
+        });
+        setAiFeedback({
+          type: 'warn',
+          text: `Đã đồng bộ ${res.models.length} model từ Google API. Model "${aiModel}" chưa kích hoạt trên key này → tự động chuyển dự phòng sang "${fallback}".`,
+        });
+        return;
+      }
+    }
+
+    onSaveGeminiConfig({
+      apiKey: aiKey.trim(),
+      model: aiModel.trim() || DEFAULT_GEMINI_MODEL,
+      discoveredModels: res.models,
+    });
+    setAiFeedback({
+      type: 'ok',
+      text: `Đã đồng bộ thành công ${res.models.length} model hỗ trợ generateContent từ API Key của bạn!`,
     });
   };
 
@@ -123,12 +201,36 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
     const res = await geminiAiService.testConnection({
       apiKey: aiKey.trim(),
       model: aiModel.trim() || DEFAULT_GEMINI_MODEL,
+      discoveredModels,
     });
     setAiTesting(false);
-    if (res.ok) {
-      setAiFeedback({ type: 'ok', text: `Kết nối Gemini thành công! Phản hồi: "${res.reply}"` });
-    } else {
+    if (!res.ok) {
       setAiFeedback({ type: 'err', text: res.error });
+      return;
+    }
+
+    setDiscoveredModels(res.availableModels);
+    if (res.fallbackFrom) {
+      setAiModel(res.modelUsed);
+      onSaveGeminiConfig({
+        apiKey: aiKey.trim(),
+        model: res.modelUsed,
+        discoveredModels: res.availableModels,
+      });
+      setAiFeedback({
+        type: 'warn',
+        text: `Kết nối thành công! Model "${res.fallbackFrom}" chưa mở trên API Key này → đã tự động chuyển dự phòng sang "${res.modelUsed}" (đồng bộ ${res.availableModels.length} model). Phản hồi: "${res.reply}"`,
+      });
+    } else {
+      onSaveGeminiConfig({
+        apiKey: aiKey.trim(),
+        model: res.modelUsed,
+        discoveredModels: res.availableModels,
+      });
+      setAiFeedback({
+        type: 'ok',
+        text: `Kết nối Gemini thành công với model "${res.modelUsed}" (${res.availableModels.length} model khả dụng)! Phản hồi: "${res.reply}"`,
+      });
     }
   };
 
@@ -269,19 +371,41 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
           </div>
 
           <div className="md:col-span-6">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-              Model Gemini mặc định
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Model Gemini mặc định
+              </label>
+              <button
+                type="button"
+                disabled={aiRefreshing || !aiKey.trim()}
+                onClick={() => void handleRefreshAiModels()}
+                className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline disabled:opacity-40 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${aiRefreshing ? 'animate-spin' : ''}`} />
+                Làm mới danh sách model từ API Key
+              </button>
+            </div>
             <select
               value={aiModel}
               onChange={(e) => setAiModel(e.target.value)}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm font-medium"
             >
-              {GEMINI_MODEL_OPTIONS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
+              <optgroup label="Model thế hệ mới (Khuyên dùng)">
+                {GEMINI_MODEL_OPTIONS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </optgroup>
+              {apiOnlyAiOptions.length > 0 && (
+                <optgroup label="Model khả dụng trực tiếp từ API Key của bạn">
+                  {apiOnlyAiOptions.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </div>
 
@@ -311,6 +435,8 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
                 onClick={() => {
                   onClearGeminiConfig();
                   setAiKey('');
+                  setDiscoveredModels([]);
+                  setAiModel(DEFAULT_GEMINI_MODEL);
                   setAiFeedback({ type: 'ok', text: 'Đã xóa Gemini API Key khỏi trình duyệt.' });
                 }}
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
@@ -324,10 +450,12 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
 
         {aiFeedback && (
           <div
-            className={`p-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-start gap-2 ${
+            className={`p-3 rounded-xl border text-xs sm:text-sm font-semibold flex items-start gap-2 leading-relaxed ${
               aiFeedback.type === 'ok'
                 ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300'
-                : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
+                : aiFeedback.type === 'warn'
+                  ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300'
+                  : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-300'
             }`}
           >
             {aiFeedback.type === 'ok' ? (

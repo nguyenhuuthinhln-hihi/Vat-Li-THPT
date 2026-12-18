@@ -76,7 +76,7 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
 
     setLoading(true);
     try {
-      const reply = await geminiAiService.chatTutor(
+      const res = await geminiAiService.chatTutor(
         geminiConfig,
         messages,
         cleanPrompt,
@@ -87,7 +87,11 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
         {
           id: `m_${Date.now()}`,
           role: 'model',
-          text: reply,
+          text: res.text,
+          modelUsed: res.modelUsed,
+          fallbackNotice: res.fallbackFrom
+            ? `Model "${res.fallbackFrom}" chưa mở trên key này → đã chuyển dự phòng sang "${res.modelUsed}".`
+            : undefined,
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -251,6 +255,15 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
                   }`}
                 >
                   <MathText text={msg.text} />
+                  {msg.role === 'model' && msg.modelUsed && (
+                    <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono text-slate-400">
+                      {msg.fallbackNotice ? (
+                        <span className="text-amber-600 dark:text-amber-400">{msg.fallbackNotice}</span>
+                      ) : (
+                        <span>Xử lý bởi: {msg.modelUsed}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}

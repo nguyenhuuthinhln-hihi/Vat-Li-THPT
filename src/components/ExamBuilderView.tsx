@@ -148,17 +148,19 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
     }
     setAiLoading(true);
     try {
-      const generated = await geminiAiService.generateQuestions(geminiConfig, {
+      const res = await geminiAiService.generateQuestions(geminiConfig, {
         topic: aiTopic.trim(),
         grade: aiGrade,
         count: aiCount,
         difficulty: aiDifficulty,
         types: aiSelectedTypes,
       });
-      setAiGeneratedPreview(generated);
+      setAiGeneratedPreview(res.questions);
       setStatusMessage({
         type: 'ok',
-        text: `Gemini AI đã tạo ${generated.length} câu hỏi chuẩn LaTeX! Hãy kiểm tra lại rồi bấm "Nạp vào bộ đề".`,
+        text: res.fallbackFrom
+          ? `Model "${res.fallbackFrom}" chưa mở trên key → tự chuyển dự phòng sang "${res.modelUsed}". Đã tạo ${res.questions.length} câu hỏi chuẩn LaTeX!`
+          : `Gemini AI (${res.modelUsed}) đã tạo ${res.questions.length} câu hỏi chuẩn LaTeX! Hãy kiểm tra lại rồi bấm "Nạp vào bộ đề".`,
       });
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Không thể sinh câu hỏi bằng AI.');

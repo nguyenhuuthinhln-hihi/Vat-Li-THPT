@@ -4,6 +4,7 @@ import type {
   EssayQuestion,
   ExamAttempt,
   GeminiConfig,
+  GeminiModelOption,
   Grade,
   Question,
   QuestionType,
@@ -11,31 +12,82 @@ import type {
 } from '../types';
 
 const GEMINI_CONFIG_KEY = 'vatli_thpt_gemini_config_v1';
+const GEMINI_CONFIG_SCHEMA_VERSION = 2;
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
-export const GEMINI_MODEL_OPTIONS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Khuyên dùng · Nhanh & Chính xác)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Suy luận Vật lí nâng cao)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Siêu nhanh · Tiết kiệm quota)' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Ổn định)' },
+export const GEMINI_MODEL_OPTIONS: GeminiModelOption[] = [
+  {
+    id: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen (Khuyên dùng - Trợ giúp hằng ngày, nhanh & chuẩn xác)',
+  },
+  {
+    id: 'gemini-3.8-flash',
+    label: 'Gemini 3.8 Flash (Tốc độ cao, tối ưu hạn mức miễn phí)',
+  },
+  {
+    id: 'gemini-4-neon',
+    label: 'Gemini 4 Neon (Phân tích sâu, giải bài tập Vật lí nâng cao & tạo đề khó)',
+  },
+  {
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite (Siêu nhẹ, phản hồi tức thì)',
+  },
 ];
+
+const LEGACY_MODEL_MIGRATION_MAP: Record<string, string> = {
+  'gemini-2.5-flash': 'gemini-4-hydrogen',
+  'gemini-2.5-pro': 'gemini-4-neon',
+  'gemini-2.5-flash-lite': 'gemini-4-hydrogen',
+  'gemini-2.0-flash': 'gemini-4-hydrogen',
+};
+
+export function migrateLegacyGeminiModel(model: string | undefined, schemaVersion?: number): {
+  model: string;
+  migrated: boolean;
+} {
+  const cleaned = typeof model === 'string' ? model.trim() : '';
+  if (!cleaned) {
+    return { model: DEFAULT_GEMINI_MODEL, migrated: true };
+  }
+  // Tự động quy đổi các mã model đời cũ sang thế hệ mới khi khởi chạy từ cấu hình cũ
+  if ((schemaVersion ?? 1) < GEMINI_CONFIG_SCHEMA_VERSION && cleaned in LEGACY_MODEL_MIGRATION_MAP) {
+    return { model: LEGACY_MODEL_MIGRATION_MAP[cleaned], migrated: true };
+  }
+  return { model: cleaned, migrated: (schemaVersion ?? 1) < GEMINI_CONFIG_SCHEMA_VERSION };
+}
 
 export const geminiConfigStorage = {
   load(): GeminiConfig {
     try {
       const raw = localStorage.getItem(GEMINI_CONFIG_KEY);
-      if (!raw) return { apiKey: '', model: DEFAULT_GEMINI_MODEL };
+      if (!raw) {
+        return {
+          apiKey: '',
+          model: DEFAULT_GEMINI_MODEL,
+          schemaVersion: GEMINI_CONFIG_SCHEMA_VERSION,
+          discoveredModels: [],
+        };
+      }
       const parsed = JSON.parse(raw) as Partial<GeminiConfig>;
-      return {
+      const { model, migrated } = migrateLegacyGeminiModel(parsed.model, parsed.schemaVersion);
+      const clean: GeminiConfig = {
         apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
-        model:
-          typeof parsed.model === 'string' && parsed.model.trim()
-            ? parsed.model.trim()
-            : DEFAULT_GEMINI_MODEL,
+        model,
+        schemaVersion: GEMINI_CONFIG_SCHEMA_VERSION,
+        discoveredModels: Array.isArray(parsed.discoveredModels) ? parsed.discoveredModels : [],
       };
+      if (migrated) {
+        localStorage.setItem(GEMINI_CONFIG_KEY, JSON.stringify(clean));
+      }
+      return clean;
     } catch {
-      return { apiKey: '', model: DEFAULT_GEMINI_MODEL };
+      return {
+        apiKey: '',
+        model: DEFAULT_GEMINI_MODEL,
+        schemaVersion: GEMINI_CONFIG_SCHEMA_VERSION,
+        discoveredModels: [],
+      };
     }
   },
 
@@ -43,6 +95,8 @@ export const geminiConfigStorage = {
     const clean: GeminiConfig = {
       apiKey: config.apiKey.trim(),
       model: config.model.trim() || DEFAULT_GEMINI_MODEL,
+      schemaVersion: GEMINI_CONFIG_SCHEMA_VERSION,
+      discoveredModels: Array.isArray(config.discoveredModels) ? config.discoveredModels : [],
     };
     localStorage.setItem(GEMINI_CONFIG_KEY, JSON.stringify(clean));
     return clean;
@@ -50,9 +104,116 @@ export const geminiConfigStorage = {
 
   clear(): GeminiConfig {
     localStorage.removeItem(GEMINI_CONFIG_KEY);
-    return { apiKey: '', model: DEFAULT_GEMINI_MODEL };
+    return {
+      apiKey: '',
+      model: DEFAULT_GEMINI_MODEL,
+      schemaVersion: GEMINI_CONFIG_SCHEMA_VERSION,
+      discoveredModels: [],
+    };
   },
 };
+
+export function mergeModelDropdownOptions(discovered?: GeminiModelOption[]): GeminiModelOption[] {
+  const knownIds = new Set(GEMINI_MODEL_OPTIONS.map((m) => m.id));
+  const extras = (discovered || []).filter((m) => m && m.id && !knownIds.has(m.id));
+  return [...GEMINI_MODEL_OPTIONS, ...extras];
+}
+
+function rankModelForFallback(modelId: string): number {
+  const id = modelId.toLowerCase();
+  if (id === 'gemini-4-hydrogen') return 1;
+  if (id.startsWith('gemini-4')) return 2;
+  if (id === 'gemini-3.8-flash') return 3;
+  if (id.startsWith('gemini-3.8')) return 4;
+  if (id.startsWith('gemini-3.5')) return 5;
+  if (id.startsWith('gemini-3')) return 6;
+  if (id.includes('flash') && !id.includes('lite') && !id.includes('8b')) return 7;
+  if (id.includes('pro')) return 8;
+  if (id.includes('flash')) return 9;
+  return 10;
+}
+
+export function pickPreferredFallbackModel(availableModels: GeminiModelOption[]): string | null {
+  if (availableModels.length === 0) return null;
+  const sorted = [...availableModels].sort((a, b) => {
+    const diff = rankModelForFallback(a.id) - rankModelForFallback(b.id);
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
+  return sorted[0]?.id ?? null;
+}
+
+interface RawGeminiModelItem {
+  name?: string;
+  displayName?: string;
+  supportedGenerationMethods?: string[];
+}
+
+export async function fetchAvailableGeminiModels(
+  apiKey: string,
+): Promise<{ ok: true; models: GeminiModelOption[] } | { ok: false; error: string }> {
+  const cleanedKey = apiKey.trim();
+  if (!cleanedKey) {
+    return { ok: false, error: 'Vui lòng nhập Gemini API Key trước khi tải danh sách model.' };
+  }
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(
+    cleanedKey,
+  )}`;
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, { method: 'GET' });
+  } catch {
+    return {
+      ok: false,
+      error: 'Không thể kết nối tới Google Gemini API. Vui lòng kiểm tra kết nối mạng.',
+    };
+  }
+
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const apiMsg = data?.error?.message || `HTTP ${response.status}`;
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      return { ok: false, error: `API Key không hợp lệ hoặc chưa được cấp quyền (${apiMsg}).` };
+    }
+    return { ok: false, error: `Không thể lấy danh sách model từ Google API (${apiMsg}).` };
+  }
+
+  const rawList: RawGeminiModelItem[] = Array.isArray(data?.models) ? data.models : [];
+  const filtered: GeminiModelOption[] = rawList
+    .filter((item) => {
+      const methods = Array.isArray(item.supportedGenerationMethods)
+        ? item.supportedGenerationMethods
+        : [];
+      const id = (item.name || '').replace(/^models\//, '').toLowerCase();
+      return (
+        methods.includes('generateContent') &&
+        id.startsWith('gemini') &&
+        !id.includes('embedding') &&
+        !id.includes('aqa') &&
+        !id.includes('imagen') &&
+        !id.includes('tts')
+      );
+    })
+    .map((item) => {
+      const id = (item.name || '').replace(/^models\//, '').trim();
+      const preset = GEMINI_MODEL_OPTIONS.find((p) => p.id === id);
+      const display = preset
+        ? preset.label
+        : `${item.displayName || id} (${id} · Từ API Key)`;
+      return {
+        id,
+        label: display,
+        isFromApi: true,
+      };
+    })
+    .sort((a, b) => {
+      const diff = rankModelForFallback(a.id) - rankModelForFallback(b.id);
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
+
+  return { ok: true, models: filtered };
+}
 
 interface GeminiApiContent {
   role: 'user' | 'model';
@@ -67,14 +228,18 @@ interface GeminiGenerateOptions {
   temperature?: number;
 }
 
-async function callGeminiApi(options: GeminiGenerateOptions): Promise<string> {
-  const apiKey = options.config.apiKey.trim();
-  const model = options.config.model.trim() || DEFAULT_GEMINI_MODEL;
+export interface GeminiCallResult {
+  text: string;
+  modelUsed: string;
+  fallbackFrom?: string;
+  discoveredModels?: GeminiModelOption[];
+}
 
-  if (!apiKey) {
-    throw new Error('Chưa cấu hình Gemini API Key. Vui lòng nhập API Key trong phần Cài đặt AI.');
-  }
-
+async function postGenerateContent(
+  apiKey: string,
+  model: string,
+  options: GeminiGenerateOptions,
+): Promise<{ ok: true; text: string } | { ok: false; status: number; message: string }> {
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model,
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -105,22 +270,10 @@ async function callGeminiApi(options: GeminiGenerateOptions): Promise<string> {
   }
 
   const data = await response.json().catch(() => null);
-
   if (!response.ok) {
     const apiMsg =
       data?.error?.message || `Lỗi HTTP ${response.status} khi gọi Google Gemini API.`;
-    if (response.status === 400 || response.status === 401 || response.status === 403) {
-      throw new Error(`API Key không hợp lệ hoặc chưa được cấp quyền (${apiMsg}).`);
-    }
-    if (response.status === 404) {
-      throw new Error(
-        `Model "${model}" không khả dụng với API Key hiện tại. Hãy thử chuyển sang gemini-2.5-flash.`,
-      );
-    }
-    if (response.status === 429) {
-      throw new Error('Đã chạm giới hạn lượt gọi miễn phí của Gemini API. Hãy đợi vài giây rồi thử lại.');
-    }
-    throw new Error(apiMsg);
+    return { ok: false, status: response.status, message: apiMsg };
   }
 
   const text = data?.candidates?.[0]?.content?.parts
@@ -132,7 +285,71 @@ async function callGeminiApi(options: GeminiGenerateOptions): Promise<string> {
     throw new Error('Gemini không trả về nội dung phản hồi. Vui lòng thử lại.');
   }
 
-  return text;
+  return { ok: true, text };
+}
+
+function isModelUnavailableError(status: number, message: string): boolean {
+  if (status === 404) return true;
+  const lower = message.toLowerCase();
+  return (
+    (status === 400 &&
+      (lower.includes('model') ||
+        lower.includes('not found') ||
+        lower.includes('not supported') ||
+        lower.includes('deprecated'))) ||
+    lower.includes('is not found for api version')
+  );
+}
+
+async function callGeminiApiWithFallback(options: GeminiGenerateOptions): Promise<GeminiCallResult> {
+  const apiKey = options.config.apiKey.trim();
+  const requestedModel = options.config.model.trim() || DEFAULT_GEMINI_MODEL;
+
+  if (!apiKey) {
+    throw new Error('Chưa cấu hình Gemini API Key. Vui lòng nhập API Key trong phần Cài đặt AI.');
+  }
+
+  const primary = await postGenerateContent(apiKey, requestedModel, options);
+  if (primary.ok) {
+    return { text: primary.text, modelUsed: requestedModel };
+  }
+
+  if (primary.status === 401 || primary.status === 403) {
+    throw new Error(`API Key không hợp lệ hoặc chưa được cấp quyền (${primary.message}).`);
+  }
+  if (primary.status === 429) {
+    throw new Error(
+      'Đã chạm giới hạn lượt gọi miễn phí của Gemini API. Hãy đợi vài giây rồi thử lại.',
+    );
+  }
+
+  // Nếu model đang chọn chưa được kích hoạt trên key → tự động lấy danh sách model thực tế và fallback
+  if (isModelUnavailableError(primary.status, primary.message)) {
+    const listRes = await fetchAvailableGeminiModels(apiKey);
+    if (listRes.ok && listRes.models.length > 0) {
+      const candidates = listRes.models.filter((m) => m.id !== requestedModel);
+      const fallbackModel = pickPreferredFallbackModel(candidates);
+      if (fallbackModel) {
+        const retry = await postGenerateContent(apiKey, fallbackModel, options);
+        if (retry.ok) {
+          return {
+            text: retry.text,
+            modelUsed: fallbackModel,
+            fallbackFrom: requestedModel,
+            discoveredModels: listRes.models,
+          };
+        }
+        throw new Error(
+          `Model "${requestedModel}" chưa được kích hoạt và thử dự phòng "${fallbackModel}" cũng gặp lỗi (${retry.message}).`,
+        );
+      }
+    }
+    throw new Error(
+      `Model "${requestedModel}" chưa được kích hoạt trên API Key này (${primary.message}). Hãy bấm "Làm mới danh sách model từ API Key" để chọn model khả dụng.`,
+    );
+  }
+
+  throw new Error(primary.message);
 }
 
 function extractJsonString(raw: string): string {
@@ -159,14 +376,53 @@ Quy tắc trình bày bắt buộc:
 4. Luôn nêu rõ đơn vị chuẩn SI khi thay số tính toán và cảnh báo lỗi sai phổ biến của học sinh nếu có.`;
 
 export const geminiAiService = {
-  async testConnection(config: GeminiConfig): Promise<{ ok: true; reply: string } | { ok: false; error: string }> {
+  fetchAvailableModels: fetchAvailableGeminiModels,
+
+  async testConnection(
+    config: GeminiConfig,
+  ): Promise<
+    | {
+        ok: true;
+        reply: string;
+        modelUsed: string;
+        fallbackFrom?: string;
+        availableModels: GeminiModelOption[];
+      }
+    | { ok: false; error: string }
+  > {
+    const listRes = await fetchAvailableGeminiModels(config.apiKey);
+    if (!listRes.ok) {
+      return { ok: false, error: listRes.error };
+    }
+
+    const requestedModel = config.model.trim() || DEFAULT_GEMINI_MODEL;
+    const isRequestedAvailable = listRes.models.some((m) => m.id === requestedModel);
+    const targetModel = isRequestedAvailable
+      ? requestedModel
+      : pickPreferredFallbackModel(listRes.models) || requestedModel;
+
     try {
-      const reply = await callGeminiApi({
-        config,
-        contents: [{ role: 'user', parts: [{ text: 'Trả lời ngắn 1 câu: Xin chào! Kết nối Gemini thành công.' }] }],
+      const res = await callGeminiApiWithFallback({
+        config: { ...config, model: targetModel },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'Trả lời ngắn 1 câu: Xin chào! Kết nối Gemini thành công.' }],
+          },
+        ],
         temperature: 0.1,
       });
-      return { ok: true, reply };
+
+      const fallbackFrom =
+        res.modelUsed !== requestedModel ? requestedModel : res.fallbackFrom;
+
+      return {
+        ok: true,
+        reply: res.text,
+        modelUsed: res.modelUsed,
+        fallbackFrom,
+        availableModels: listRes.models,
+      };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Lỗi kết nối Gemini.' };
     }
@@ -177,18 +433,24 @@ export const geminiAiService = {
     history: AiChatMessage[],
     newUserMessage: string,
     roleLabel: string,
-  ): Promise<string> {
+  ): Promise<{ text: string; modelUsed: string; fallbackFrom?: string }> {
     const recent = history.slice(-10).map((m) => ({
       role: m.role,
       parts: [{ text: m.text }],
     }));
 
-    return callGeminiApi({
+    const res = await callGeminiApiWithFallback({
       config,
       systemInstruction: `${TUTOR_SYSTEM_PROMPT}\nNgười đang trò chuyện với bạn là: ${roleLabel}.`,
       contents: [...recent, { role: 'user', parts: [{ text: newUserMessage }] }],
       temperature: 0.45,
     });
+
+    return {
+      text: res.text,
+      modelUsed: res.modelUsed,
+      fallbackFrom: res.fallbackFrom,
+    };
   },
 
   buildExplainPrompt(req: AiExplainRequest): string {
@@ -238,9 +500,10 @@ export const geminiAiService = {
       difficulty: string;
       types: QuestionType[];
     },
-  ): Promise<Question[]> {
+  ): Promise<{ questions: Question[]; modelUsed: string; fallbackFrom?: string }> {
     const safeCount = Math.max(1, Math.min(10, Math.round(params.count)));
-    const allowedTypes = params.types.length > 0 ? params.types : (['single_choice'] as QuestionType[]);
+    const allowedTypes =
+      params.types.length > 0 ? params.types : (['single_choice'] as QuestionType[]);
 
     const prompt = `Bạn là giáo viên Vật lí THPT xuất sắc biên soạn đề thi theo chương trình GDPT 2018 (Việt Nam).
 Hãy tạo chính xác ${safeCount} câu hỏi Vật lí lớp ${params.grade} về chủ đề: "${params.topic}".
@@ -291,7 +554,7 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
   "explanation": "Biểu điểm chấm chi tiết từng ý..."
 }`;
 
-    const raw = await callGeminiApi({
+    const apiRes = await callGeminiApiWithFallback({
       config,
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       responseMimeType: 'application/json',
@@ -300,7 +563,7 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
 
     let parsed: { questions?: unknown[] } | unknown[];
     try {
-      parsed = JSON.parse(extractJsonString(raw));
+      parsed = JSON.parse(extractJsonString(apiRes.text));
     } catch {
       throw new Error('AI trả về định dạng JSON chưa hợp lệ. Hãy bấm tạo lại lần nữa.');
     }
@@ -326,9 +589,16 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
       const id = `ai_${stamp}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
 
       if (item.type === 'single_choice' && Array.isArray(item.options) && item.options.length >= 4) {
-        const opts = item.options.slice(0, 4).map((o) => String(o)) as [string, string, string, string];
+        const opts = item.options.slice(0, 4).map((o) => String(o)) as [
+          string,
+          string,
+          string,
+          string,
+        ];
         const ci =
-          typeof item.correctIndex === 'number' && item.correctIndex >= 0 && item.correctIndex <= 3
+          typeof item.correctIndex === 'number' &&
+          item.correctIndex >= 0 &&
+          item.correctIndex <= 3
             ? Math.floor(item.correctIndex)
             : 0;
         sanitized.push({
@@ -355,7 +625,12 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
             text: typeof st?.text === 'string' ? st.text.trim() : `Mệnh đề ${sid}`,
             isTrue: Boolean(st?.isTrue),
           };
-        }) as [TrueFalseStatement, TrueFalseStatement, TrueFalseStatement, TrueFalseStatement];
+        }) as [
+          TrueFalseStatement,
+          TrueFalseStatement,
+          TrueFalseStatement,
+          TrueFalseStatement,
+        ];
         sanitized.push({
           id,
           type: 'true_false',
@@ -373,7 +648,8 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
           correctValue: item.correctValue,
           tolerance:
             typeof item.tolerance === 'number' && item.tolerance >= 0 ? item.tolerance : 0.05,
-          unit: typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim() : undefined,
+          unit:
+            typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim() : undefined,
           explanation,
           grade: params.grade,
           topic: params.topic,
@@ -402,7 +678,11 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
       throw new Error('AI không tạo được câu hỏi hợp lệ. Hãy thử lại với mô tả chủ đề rõ hơn.');
     }
 
-    return sanitized;
+    return {
+      questions: sanitized,
+      modelUsed: apiRes.modelUsed,
+      fallbackFrom: apiRes.fallbackFrom,
+    };
   },
 
   async suggestGrading(
@@ -419,6 +699,8 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
   ): Promise<{
     essaySuggestions: Array<{ questionId: string; suggestedScore: number; note: string }>;
     overallComment: string;
+    modelUsed: string;
+    fallbackFrom?: string;
   }> {
     const { attempt, essayItems } = params;
 
@@ -452,7 +734,7 @@ Hãy trả về DUY NHẤT một JSON Object có cấu trúc:
 }
 Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương ứng của từng câu, làm tròn đến 0.25 hoặc 2 chữ số thập phân. Nếu bài không có câu tự luận, essaySuggestions là mảng rỗng [].`;
 
-    const raw = await callGeminiApi({
+    const apiRes = await callGeminiApiWithFallback({
       config,
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       responseMimeType: 'application/json',
@@ -464,7 +746,7 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
       overallComment?: string;
     };
     try {
-      parsed = JSON.parse(extractJsonString(raw));
+      parsed = JSON.parse(extractJsonString(apiRes.text));
     } catch {
       throw new Error('AI trả về định dạng gợi ý chấm chưa đúng JSON. Hãy thử bấm lại.');
     }
@@ -485,6 +767,11 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
         ? parsed.overallComment.trim()
         : 'Em đã hoàn thành bài làm. Hãy xem lại các câu sai và ôn tập thêm phần lý thuyết trọng tâm.';
 
-    return { essaySuggestions, overallComment };
+    return {
+      essaySuggestions,
+      overallComment,
+      modelUsed: apiRes.modelUsed,
+      fallbackFrom: apiRes.fallbackFrom,
+    };
   },
 };

@@ -233,15 +233,25 @@ export interface FirebaseConfig {
 
 export type SyncConnectionState = 'local' | 'connecting' | 'connected' | 'error';
 
+export interface GeminiModelOption {
+  id: string;
+  label: string;
+  isFromApi?: boolean;
+}
+
 export interface GeminiConfig {
   apiKey: string;
   model: string;
+  schemaVersion?: number;
+  discoveredModels?: GeminiModelOption[];
 }
 
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'model';
   text: string;
+  modelUsed?: string;
+  fallbackNotice?: string;
   createdAt: string;
 }
 

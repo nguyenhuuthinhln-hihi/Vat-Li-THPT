@@ -65,6 +65,8 @@ export const GradingView: React.FC<GradingViewProps> = ({
   const [aiSuggestion, setAiSuggestion] = useState<{
     essaySuggestions: Array<{ questionId: string; suggestedScore: number; note: string }>;
     overallComment: string;
+    modelUsed: string;
+    fallbackFrom?: string;
   } | null>(null);
 
   const examMap = useMemo(() => {
@@ -585,7 +587,12 @@ export const GradingView: React.FC<GradingViewProps> = ({
                         {aiSuggestion.overallComment}
                       </p>
                     </div>
-                    <div className="pt-1 flex justify-end">
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-mono text-slate-500">
+                        {aiSuggestion.fallbackFrom
+                          ? `Dự phòng: ${aiSuggestion.fallbackFrom} → ${aiSuggestion.modelUsed}`
+                          : `Xử lý bởi: ${aiSuggestion.modelUsed}`}
+                      </span>
                       <button
                         type="button"
                         onClick={handleApplyAiSuggestion}
