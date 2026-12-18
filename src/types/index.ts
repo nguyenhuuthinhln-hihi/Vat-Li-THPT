@@ -93,10 +93,13 @@ export interface TrueFalseQuestion extends BaseQuestion {
   ];
 }
 
+export type ToleranceType = 'absolute' | 'percent';
+
 export interface ShortAnswerQuestion extends BaseQuestion {
   type: 'short_answer';
   correctValue: number;
-  tolerance: number;
+  tolerance: number; // Giá trị sai số tuyệt đối (VD: 0.05) hoặc phần trăm (VD: 1 nghĩa là 1%)
+  toleranceType?: ToleranceType; // mặc định 'absolute'
   unit?: string;
 }
 
@@ -181,18 +184,32 @@ export type UserAnswer =
 
 export type AnswerMap = Record<string, UserAnswer>;
 
+export type JudgeVerdict = 'AC' | 'PA' | 'WA' | 'UA' | 'PENDING';
+
+export interface EssayRubricBreakdown {
+  formula: string;
+  substitution: string;
+  result: string;
+  units: string;
+}
+
 export interface QuestionResult {
   questionId: string;
   questionType: QuestionType;
   maxPoints: number;
   earnedPoints: number;
+  verdict: JudgeVerdict;
   isFullyCorrect: boolean;
   isPartiallyCorrect: boolean;
   isAnswered: boolean;
   userAnswer: UserAnswer | undefined;
+  parsedNumericValue?: number | null;
   correctSubCount?: number;
   teacherScore?: number;
   teacherNote?: string;
+  aiScore?: number;
+  aiFeedback?: string;
+  aiCriteria?: EssayRubricBreakdown;
 }
 
 export type ExamMode = 'practice' | 'exam';
@@ -223,6 +240,9 @@ export interface ExamAttempt {
   teacherComment?: string;
   gradedBy?: string;
   gradedAt?: string;
+  aiJudged?: boolean;
+  aiModelUsed?: string;
+  aiFallbackFrom?: string;
   violationCount?: number;
   violationLogs?: ViolationEvent[];
   autoSubmittedReason?: AutoSubmitReason;

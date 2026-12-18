@@ -299,10 +299,14 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
       }
 
       let tolerance = 0.01;
-      const tolMatch = numPart.match(/(?:±|\+\-|\+\/-)\s*([0-9.,]+)/);
+      let toleranceType: 'absolute' | 'percent' = 'absolute';
+      const tolMatch = numPart.match(/(?:±|\+\-|\+\/-)\s*([0-9.,]+)\s*(%?)/);
       if (tolMatch) {
         const parsedTol = parseVietnameseNumber(tolMatch[1]);
-        if (parsedTol !== null && parsedTol >= 0) tolerance = parsedTol;
+        if (parsedTol !== null && parsedTol >= 0) {
+          tolerance = parsedTol;
+          if (tolMatch[2] === '%') toleranceType = 'percent';
+        }
         numPart = numPart.slice(0, tolMatch.index).trim();
       }
 
@@ -314,6 +318,7 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
           prompt,
           correctValue: val,
           tolerance,
+          toleranceType,
           unit,
           explanation,
           grade: defaultGrade,
@@ -400,6 +405,7 @@ export function parseExamJsonFile(
           prompt: item.prompt,
           correctValue: item.correctValue,
           tolerance: typeof item.tolerance === 'number' && item.tolerance >= 0 ? item.tolerance : 0.01,
+          toleranceType: item.toleranceType === 'percent' ? 'percent' : 'absolute',
           unit: typeof item.unit === 'string' ? item.unit : undefined,
           explanation,
         });

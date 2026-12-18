@@ -26,6 +26,7 @@ import type {
   Question,
   QuestionType,
   ResultReleasePolicy,
+  ToleranceType,
   TrueFalseStatement,
 } from '../types';
 import { DEFAULT_EXAM_SECURITY } from '../utils/examRandomizer';
@@ -117,7 +118,8 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
     { id: 'd', text: '', isTrue: false },
   ]);
   const [mShortValue, setMShortValue] = useState('');
-  const [mShortTol, setMShortTol] = useState('0.01');
+  const [mShortTol, setMShortTol] = useState('0.05');
+  const [mShortTolType, setMShortTolType] = useState<ToleranceType>('absolute');
   const [mShortUnit, setMShortUnit] = useState('');
   const [mEssayPoints, setMEssayPoints] = useState('2');
   const [mEssaySample, setMEssaySample] = useState('');
@@ -364,6 +366,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           prompt: mPrompt.trim(),
           correctValue: parsedVal,
           tolerance: parsedTol,
+          toleranceType: mShortTolType,
           unit: mShortUnit.trim() || undefined,
           explanation: exp,
           grade: grade === 'all' ? undefined : grade,
@@ -782,7 +785,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 • <strong>Đúng/Sai:</strong> <code>*a)</code> đúng, <code>b)</code> sai.
               </div>
               <div>
-                • <strong>Trả lời ngắn:</strong> Dòng <code>Đáp án: 75 ± 0,1 | °C</code>.
+                • <strong>Trả lời ngắn:</strong> Dòng <code>Đáp án: 9,8 ± 0,05 | m/s²</code> hoặc sai số phần trăm <code>Đáp án: 9,8 ± 1% | m/s²</code>.
               </div>
               <div>
                 • <strong>Tự luận:</strong> Thêm <code>[Tự luận - 2 điểm]</code> sau <code>Câu 4:</code> kèm <code>Gợi ý chấm:</code>.
@@ -1088,7 +1091,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             )}
 
             {qType === 'short_answer' && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
                     Đáp số chuẩn *
@@ -1097,19 +1100,32 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     type="text"
                     value={mShortValue}
                     onChange={(e) => setMShortValue(e.target.value)}
-                    placeholder="VD: 2,5"
+                    placeholder="VD: 9,8"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-sm"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
-                    Dung sai (±)
+                    Loại sai số
+                  </label>
+                  <select
+                    value={mShortTolType}
+                    onChange={(e) => setMShortTolType(e.target.value as ToleranceType)}
+                    className="w-full px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+                  >
+                    <option value="absolute">Tuyệt đối (±)</option>
+                    <option value="percent">Tương đối (%)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                    Biên độ ({mShortTolType === 'percent' ? '%' : '±'})
                   </label>
                   <input
                     type="text"
                     value={mShortTol}
                     onChange={(e) => setMShortTol(e.target.value)}
-                    placeholder="0.01"
+                    placeholder={mShortTolType === 'percent' ? 'VD: 1' : 'VD: 0.05'}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-sm"
                   />
                 </div>
@@ -1121,7 +1137,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     type="text"
                     value={mShortUnit}
                     onChange={(e) => setMShortUnit(e.target.value)}
-                    placeholder="VD: m/s, J, °C"
+                    placeholder="m/s², J, °C"
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm"
                   />
                 </div>

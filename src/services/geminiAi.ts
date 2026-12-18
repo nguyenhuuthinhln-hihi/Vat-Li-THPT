@@ -2,6 +2,8 @@ import type {
   AiChatMessage,
   AiExplainRequest,
   EssayQuestion,
+  EssayRubricBreakdown,
+  Exam,
   ExamAttempt,
   GeminiConfig,
   GeminiModelOption,
@@ -770,6 +772,132 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
     return {
       essaySuggestions,
       overallComment,
+      modelUsed: apiRes.modelUsed,
+      fallbackFrom: apiRes.fallbackFrom,
+    };
+  },
+
+  /**
+   * Tự động chấm Tự luận từng bước bằng Gemini AI ngay khi học sinh nộp bài:
+   * Đánh giá 4 tiêu chí chuẩn Vật lí: Công thức đúng, Thay số/Đổi đơn vị, Kết quả tính toán, Đơn vị SI & trình bày.
+   */
+  async autoJudgeEssays(
+    config: GeminiConfig,
+    params: {
+      attempt: ExamAttempt;
+      exam: Exam;
+    },
+  ): Promise<{
+    essayJudgments: Array<{
+      questionId: string;
+      score: number;
+      feedback: string;
+      criteria: EssayRubricBreakdown;
+    }>;
+    overallComment: string;
+    modelUsed: string;
+    fallbackFrom?: string;
+  }> {
+    const { attempt, exam } = params;
+    const answeredEssays = attempt.results
+      .filter((r) => r.questionType === 'essay' && r.isAnswered)
+      .map((r, i) => {
+        const qObj = exam.questions.find((q) => q.id === r.questionId) as
+          | EssayQuestion
+          | undefined;
+        return {
+          index: i + 1,
+          questionId: r.questionId,
+          maxPoints: r.maxPoints,
+          prompt: qObj?.prompt || '',
+          rubricAndSampleAnswer: [qObj?.sampleAnswer, qObj?.explanation].filter(Boolean).join('\n'),
+          studentAnswer: typeof r.userAnswer === 'string' ? r.userAnswer : '',
+        };
+      });
+
+    if (answeredEssays.length === 0) {
+      return {
+        essayJudgments: [],
+        overallComment: 'Học sinh bỏ trống phần tự luận.',
+        modelUsed: config.model || DEFAULT_GEMINI_MODEL,
+      };
+    }
+
+    const prompt = `Bạn là hệ thống Judge AI chấm Tự luận môn Vật lí THPT cực kỳ chính xác và công tâm.
+Dữ liệu cần chấm:
+- Học sinh: ${attempt.studentName} (Lớp ${attempt.studentClass})
+- Đề thi: ${attempt.examTitle}
+- Điểm phần tự động (MCQ/Đúng-Sai/TLN): ${attempt.objectiveScore.toFixed(2)} đ
+- Danh sách câu Tự luận đã làm:
+${JSON.stringify(answeredEssays, null, 2)}
+
+Hãy chấm từng bước cho MỖI câu tự luận theo đúng thang điểm chuẩn của giáo viên (maxPoints) và trả về DUY NHẤT JSON Object:
+{
+  "essayJudgments": [
+    {
+      "questionId": "<đúng questionId>",
+      "score": 2.25,
+      "criteria": {
+        "formula": "Đạt / Thiếu / Sai — nhận xét ngắn về công thức vật lí",
+        "substitution": "Đạt / Thiếu / Sai — nhận xét về đổi đơn vị SI và thay số",
+        "result": "Đạt / Sai — nhận xét kết quả cuối cùng",
+        "units": "Đạt / Thiếu — nhận xét đơn vị đo và trình bày"
+      },
+      "feedback": "Phân tích ngắn gọn, chỉ rõ bước nào đúng và lỗi sai cụ thể (nếu có) bằng tiếng Việt, công thức đặt trong $...$."
+    }
+  ],
+  "overallComment": "Nhận xét tổng quát (2-3 câu) về bài làm để học sinh rút kinh nghiệm."
+}
+YÊU CẦU: score BẮT BUỘC nằm trong [0, maxPoints] tương ứng của từng câu, làm tròn đến 2 chữ số thập phân.`;
+
+    const apiRes = await callGeminiApiWithFallback({
+      config,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    });
+
+    let parsed: {
+      essayJudgments?: Array<{
+        questionId?: string;
+        score?: number;
+        feedback?: string;
+        criteria?: Partial<EssayRubricBreakdown>;
+      }>;
+      overallComment?: string;
+    };
+    try {
+      parsed = JSON.parse(extractJsonString(apiRes.text));
+    } catch {
+      throw new Error('Judge AI trả về định dạng JSON chưa hợp lệ khi chấm tự luận.');
+    }
+
+    const essayJudgments = answeredEssays.map((item) => {
+      const match = parsed.essayJudgments?.find((j) => j.questionId === item.questionId);
+      const rawScore = typeof match?.score === 'number' ? match.score : 0;
+      const clamped = Math.max(0, Math.min(item.maxPoints, Math.round(rawScore * 100) / 100));
+      return {
+        questionId: item.questionId,
+        score: clamped,
+        feedback:
+          typeof match?.feedback === 'string' && match.feedback.trim()
+            ? match.feedback.trim()
+            : 'Đã chấm theo biểu điểm chuẩn.',
+        criteria: {
+          formula: match?.criteria?.formula || 'Đã kiểm tra',
+          substitution: match?.criteria?.substitution || 'Đã kiểm tra',
+          result: match?.criteria?.result || 'Đã kiểm tra',
+          units: match?.criteria?.units || 'Đã kiểm tra',
+        },
+      };
+    });
+
+    return {
+      essayJudgments,
+      overallComment:
+        typeof parsed.overallComment === 'string' && parsed.overallComment.trim()
+          ? parsed.overallComment.trim()
+          : 'Hệ thống Judge AI đã chấm sơ bộ phần tự luận. Giáo viên sẽ xem xét và chốt điểm chính thức.',
       modelUsed: apiRes.modelUsed,
       fallbackFrom: apiRes.fallbackFrom,
     };

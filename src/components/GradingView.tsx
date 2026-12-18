@@ -17,8 +17,9 @@ import {
 } from 'lucide-react';
 import type { EssayQuestion, Exam, ExamAttempt, GeminiConfig, UserAccount } from '../types';
 import { geminiAiService } from '../services/geminiAi';
-import { applyTeacherGrading, formatDuration } from '../utils/scoring';
+import { applyTeacherGrading, formatDuration, getResultVerdict } from '../utils/scoring';
 import { MathText } from './MathText';
+import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
 interface GradingViewProps {
   attempts: ExamAttempt[];
@@ -123,9 +124,14 @@ export const GradingView: React.FC<GradingViewProps> = ({
     att.results
       .filter((r) => r.questionType === 'essay')
       .forEach((r) => {
-        scores[r.questionId] =
-          typeof r.teacherScore === 'number' ? String(r.teacherScore) : String(r.earnedPoints || 0);
-        notes[r.questionId] = r.teacherNote || '';
+        const prefilled =
+          typeof r.teacherScore === 'number'
+            ? r.teacherScore
+            : typeof r.aiScore === 'number'
+              ? r.aiScore
+              : r.earnedPoints || 0;
+        scores[r.questionId] = String(prefilled);
+        notes[r.questionId] = r.teacherNote || r.aiFeedback || '';
       });
     setEssayScores(scores);
     setEssayNotes(notes);
@@ -681,19 +687,39 @@ export const GradingView: React.FC<GradingViewProps> = ({
                 )}
               </div>
 
-              {/* Objective Summary */}
-              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
-                <div>
-                  <span className="font-bold text-slate-800 dark:text-slate-200">
-                    Phần chấm tự động (Trắc nghiệm, Đúng/Sai, Trả lời ngắn):
-                  </span>
-                  <div className="text-xs text-slate-500 mt-0.5">
-                    Đúng trọn: {activeAttempt.fullyCorrectCount} · Đúng 1 phần: {activeAttempt.partialCount} · Sai: {activeAttempt.wrongCount}
+              {/* Objective Summary + Online Judge Verdict Strip */}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 p-4 space-y-3 text-xs sm:text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      Phần chấm tự động (Trắc nghiệm, Đúng/Sai, Trả lời ngắn):
+                    </span>
+                    <div className="text-xs text-slate-500 mt-0.5">
+                      Đúng trọn (AC): {activeAttempt.fullyCorrectCount} · Một phần (PA): {activeAttempt.partialCount} · Sai/Bỏ trống: {activeAttempt.wrongCount}
+                    </div>
+                  </div>
+                  <div className="font-mono text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
+                    {activeAttempt.objectiveScore.toFixed(2)} đ
                   </div>
                 </div>
-                <div className="font-mono text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
-                  {activeAttempt.objectiveScore.toFixed(2)} đ
-                </div>
+
+                {activeAttempt.results.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                    <span className="text-[11px] font-bold text-slate-500 mr-1">Verdict:</span>
+                    {activeAttempt.results.map((r, i) => {
+                      const v = getResultVerdict(r);
+                      return (
+                        <span
+                          key={r.questionId}
+                          title={`Câu ${i + 1}: ${VERDICT_META[v].label} (${r.earnedPoints.toFixed(2)}/${r.maxPoints.toFixed(2)}đ)`}
+                          className={`inline-flex items-center justify-center min-w-[26px] h-6 px-1.5 rounded border font-mono text-[10px] font-extrabold ${VERDICT_META[v].cellClass}`}
+                        >
+                          {i + 1}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Essay Questions Grading */}
@@ -719,10 +745,13 @@ export const GradingView: React.FC<GradingViewProps> = ({
                         key={res.questionId}
                         className="rounded-2xl border border-indigo-200/80 dark:border-indigo-500/30 bg-indigo-50/30 dark:bg-indigo-950/20 p-4 space-y-3"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">
-                            Câu tự luận {idx + 1}
-                          </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-indigo-600 text-white text-xs font-bold">
+                              Câu tự luận {idx + 1}
+                            </span>
+                            <VerdictBadge verdict={getResultVerdict(res)} />
+                          </div>
                           <span className="text-xs font-mono font-bold text-indigo-700 dark:text-indigo-300">
                             Tối đa: {res.maxPoints.toFixed(2)} điểm
                           </span>
@@ -743,6 +772,21 @@ export const GradingView: React.FC<GradingViewProps> = ({
                             <MathText text={studentAnswerText} />
                           </div>
                         </div>
+
+                        {/* AI Judge Pre-grading Feedback (if already judged by Gemini) */}
+                        {res.aiFeedback && (
+                          <div className="rounded-xl bg-violet-50/70 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/30 p-3 text-xs text-violet-950 dark:text-violet-200 space-y-1">
+                            <div className="font-bold flex items-center justify-between">
+                              <span>AI Judge đã chấm sơ bộ:</span>
+                              {typeof res.aiScore === 'number' && (
+                                <span className="font-mono">{res.aiScore.toFixed(2)}/{res.maxPoints.toFixed(2)} đ</span>
+                              )}
+                            </div>
+                            <div className="leading-relaxed">
+                              <MathText text={res.aiFeedback} />
+                            </div>
+                          </div>
+                        )}
 
                         {/* Sample Answer / Rubric */}
                         {qObj?.sampleAnswer && (

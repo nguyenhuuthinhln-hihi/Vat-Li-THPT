@@ -964,6 +964,33 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                 </span>
               </div>
 
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-semibold text-slate-500">Chèn nhanh LaTeX:</span>
+                {[
+                  { label: 'Vectơ F=ma', code: '$\\vec{F} = m\\vec{a}$' },
+                  { label: 'Phân số', code: '$\\frac{a}{b}$' },
+                  { label: 'Căn bậc 2', code: '$\\sqrt{x}$' },
+                  { label: 'Delta', code: '$\\Delta$' },
+                  { label: '10^n', code: '$\\times 10^{3}$' },
+                  { label: '°C', code: '$^\\circ\\text{C}$' },
+                ].map((sn) => (
+                  <button
+                    key={sn.label}
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() =>
+                      setAnswer(
+                        currentQuestion.id,
+                        `${currentEssayValue}${currentEssayValue ? ' ' : ''}${sn.code}`,
+                      )
+                    }
+                    className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-[11px] font-semibold text-slate-700 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
+                  >
+                    {sn.label}
+                  </button>
+                ))}
+              </div>
+
               <textarea
                 rows={7}
                 disabled={isLocked}

@@ -17,7 +17,7 @@ import { WrongBookView } from './components/WrongBookView';
 import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
 import { firebaseSyncService } from './services/firebaseSync';
-import { geminiConfigStorage } from './services/geminiAi';
+import { geminiAiService, geminiConfigStorage } from './services/geminiAi';
 import { examDraftStorage, storageService } from './services/storage';
 import type {
   AiExplainRequest,
@@ -38,7 +38,7 @@ import type {
   ViolationEvent,
 } from './types';
 import { resolveExamSecurity } from './utils/examRandomizer';
-import { gradeExam } from './utils/scoring';
+import { applyAiEssayJudging, gradeExam } from './utils/scoring';
 
 const TEACHER_TABS: AppTab[] = [
   'dashboard',
@@ -98,6 +98,8 @@ export const App: React.FC = () => {
     exam: Exam;
     attempt: ExamAttempt;
   } | null>(null);
+  const [isAiJudging, setIsAiJudging] = useState(false);
+  const [aiJudgeError, setAiJudgeError] = useState('');
   const restoredSessionRef = useRef(false);
 
   const currentUser = useMemo(() => {
@@ -309,6 +311,42 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const runAiEssayJudge = useCallback(
+    async (exam: Exam, attempt: ExamAttempt) => {
+      const hasAnsweredEssay = attempt.results.some(
+        (r) => r.questionType === 'essay' && r.isAnswered,
+      );
+      if (!hasAnsweredEssay) return;
+      if (!geminiConfig.apiKey.trim()) {
+        setShowAiSettings(true);
+        return;
+      }
+
+      setIsAiJudging(true);
+      setAiJudgeError('');
+      try {
+        const judged = await geminiAiService.autoJudgeEssays(geminiConfig, { attempt, exam });
+        const updated = applyAiEssayJudging(attempt, judged);
+        setStorage((prev) => storageService.updateAttempt(prev, updated));
+        setLastResult((prev) =>
+          prev && prev.attempt.id === updated.id ? { ...prev, attempt: updated } : prev,
+        );
+        if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
+          void firebaseSyncService.upsertSubmission(updated).then((r) => {
+            if (r.ok) setLastSyncedAt(new Date().toISOString());
+          });
+        }
+      } catch (err) {
+        setAiJudgeError(
+          err instanceof Error ? err.message : 'Lỗi không xác định khi chấm Tự luận bằng AI.',
+        );
+      } finally {
+        setIsAiJudging(false);
+      }
+    },
+    [geminiConfig],
+  );
+
   const handleFinishExam = (params: {
     answers: AnswerMap;
     startedAt: string;
@@ -318,8 +356,9 @@ export const App: React.FC = () => {
     autoSubmittedReason: AutoSubmitReason;
   }) => {
     if (!activeSession || !currentUser) return;
+    const finishedExam = activeSession.exam;
     const { attempt, wrongQuestions, correctQuestionIds } = gradeExam({
-      exam: activeSession.exam,
+      exam: finishedExam,
       answers: params.answers,
       mode: activeSession.mode,
       startedAt: params.startedAt,
@@ -338,9 +377,18 @@ export const App: React.FC = () => {
         if (r.ok) setLastSyncedAt(new Date().toISOString());
       });
     }
-    setLastResult({ exam: activeSession.exam, attempt });
+    setAiJudgeError('');
+    setLastResult({ exam: finishedExam, attempt });
     setActiveSession(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    // Nếu đề có câu Tự luận đã trả lời và đã cấu hình Gemini API Key → tự động gọi AI Judge chấm từng bước
+    const hasAnsweredEssay = attempt.results.some(
+      (r) => r.questionType === 'essay' && r.isAnswered,
+    );
+    if (hasAnsweredEssay && geminiConfig.apiKey.trim()) {
+      void runAiEssayJudge(finishedExam, attempt);
+    }
   };
 
   const handleViewAttemptDetail = (attempt: ExamAttempt) => {
@@ -583,6 +631,9 @@ export const App: React.FC = () => {
             attempt={lastResult.attempt}
             viewerRole={currentUser.role}
             security={resolveExamSecurity(lastResult.exam, storage.examSecurityOverrides)}
+            isAiJudging={isAiJudging}
+            aiJudgeError={aiJudgeError}
+            onTriggerAiEssayJudge={() => void runAiEssayJudge(lastResult.exam, lastResult.attempt)}
             onRetry={() => handleStartExam(lastResult.exam, lastResult.attempt.mode)}
             onReviewWrong={handlePracticeWrongQuestions}
             onAskAiExplain={(req) => setPendingExplain(req)}

@@ -5,6 +5,7 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  Loader2,
   Lock,
   MessageSquareText,
   PenLine,
@@ -12,26 +13,31 @@ import {
   ShieldAlert,
   Sparkles,
   Target,
-  XCircle,
+  Wand2,
 } from 'lucide-react';
 import type {
   AiExplainRequest,
   Exam,
   ExamAttempt,
   ExamSecurityConfig,
+  JudgeVerdict,
   Question,
   TrueFalseAnswer,
   UserRole,
 } from '../types';
 import { isResultLockedForStudent } from '../utils/examRandomizer';
-import { formatDuration } from '../utils/scoring';
+import { formatDuration, getResultVerdict } from '../utils/scoring';
 import { MathText } from './MathText';
+import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
 interface ExamResultViewProps {
   exam: Exam;
   attempt: ExamAttempt;
   viewerRole: UserRole;
   security: ExamSecurityConfig;
+  isAiJudging?: boolean;
+  aiJudgeError?: string;
+  onTriggerAiEssayJudge?: () => void;
   onRetry: () => void;
   onReviewWrong: (wrongQuestions: Question[]) => void;
   onAskAiExplain: (req: AiExplainRequest) => void;
@@ -79,16 +85,32 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
   attempt,
   viewerRole,
   security,
+  isAiJudging = false,
+  aiJudgeError = '',
+  onTriggerAiEssayJudge,
   onRetry,
   onReviewWrong,
   onAskAiExplain,
   onBackToHub,
 }) => {
-  const [filter, setFilter] = useState<'all' | 'wrong' | 'correct'>('all');
+  const [filter, setFilter] = useState<'all' | JudgeVerdict>('all');
   const lockInfo =
     viewerRole === 'student' && attempt.mode === 'exam'
       ? isResultLockedForStudent(security)
       : { locked: false };
+
+  const verdictCounts = attempt.results.reduce(
+    (acc, r) => {
+      const v = getResultVerdict(r);
+      acc[v] = (acc[v] || 0) + 1;
+      return acc;
+    },
+    { AC: 0, PA: 0, WA: 0, UA: 0, PENDING: 0 } as Record<JudgeVerdict, number>,
+  );
+
+  const hasAnsweredEssay = attempt.results.some(
+    (r) => r.questionType === 'essay' && r.isAnswered,
+  );
 
   const objectiveQuestionsCount = exam.questions.filter((q) => q.type !== 'essay').length;
   const accuracyPct =
@@ -124,9 +146,8 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
     .map((q, idx) => ({ q, idx, res: attempt.results[idx] }))
     .filter(({ res }) => {
       if (!res) return false;
-      if (filter === 'wrong') return !res.isFullyCorrect;
-      if (filter === 'correct') return res.isFullyCorrect;
-      return true;
+      if (filter === 'all') return true;
+      return getResultVerdict(res) === filter;
     });
 
   return (
@@ -307,6 +328,78 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
           </div>
         )}
 
+        {/* Gemini AI Essay Auto-Judge Status Banner */}
+        {attempt.hasEssay && (isAiJudging || attempt.aiJudged || aiJudgeError || (hasAnsweredEssay && onTriggerAiEssayJudge)) && (
+          <div
+            className={`rounded-2xl border p-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm ${
+              isAiJudging
+                ? 'border-indigo-300 dark:border-indigo-500/40 bg-indigo-50 dark:bg-indigo-500/15 text-indigo-900 dark:text-indigo-200'
+                : aiJudgeError
+                  ? 'border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-800 dark:text-rose-200'
+                  : attempt.aiJudged
+                    ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200'
+                    : 'border-violet-200 dark:border-violet-500/30 bg-violet-50/70 dark:bg-violet-500/10 text-violet-900 dark:text-violet-200'
+            }`}
+          >
+            <div className="flex items-start gap-2.5">
+              {isAiJudging ? (
+                <Loader2 className="w-5 h-5 animate-spin text-indigo-600 shrink-0 mt-0.5" />
+              ) : (
+                <Sparkles className="w-5 h-5 shrink-0 mt-0.5" />
+              )}
+              <div>
+                {isAiJudging ? (
+                  <>
+                    <div className="font-extrabold">Gemini AI Judge đang chấm từng bước câu Tự luận...</div>
+                    <div className="text-xs opacity-90 mt-0.5">
+                      Đang đối chiếu công thức, thay số, kết quả và đơn vị SI theo thang điểm chuẩn của Giáo viên.
+                    </div>
+                  </>
+                ) : aiJudgeError ? (
+                  <>
+                    <div className="font-bold">Chưa thể tự chấm Tự luận bằng AI: {aiJudgeError}</div>
+                    <div className="text-xs opacity-90 mt-0.5">
+                      Bài làm vẫn đã được lưu an toàn để Giáo viên chấm thủ công, hoặc bạn có thể cấu hình Gemini API Key để chấm AI ngay.
+                    </div>
+                  </>
+                ) : attempt.aiJudged ? (
+                  <>
+                    <div className="font-extrabold">
+                      Gemini AI Judge đã chấm xong phần Tự luận ({attempt.essayScore.toFixed(2)}/{attempt.essayMaxScore.toFixed(2)} đ)
+                    </div>
+                    <div className="text-xs opacity-90 mt-0.5 font-mono">
+                      {attempt.aiFallbackFrom
+                        ? `Model dự phòng: ${attempt.aiFallbackFrom} → ${attempt.aiModelUsed}`
+                        : `Model xử lý: ${attempt.aiModelUsed || 'Gemini AI'}`}
+                      {attempt.status === 'pending_grading'
+                        ? ' · Giáo viên có thể duyệt & điều chỉnh điểm chính thức'
+                        : ' · Giáo viên đã chốt điểm'}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="font-bold">Phần Tự luận đang chờ chấm điểm</div>
+                    <div className="text-xs opacity-90 mt-0.5">
+                      Bạn có thể dùng Gemini AI để chấm sơ bộ từng bước và chỉ ra lỗi sai cụ thể ngay lập tức.
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {!isAiJudging && hasAnsweredEssay && onTriggerAiEssayJudge && (
+              <button
+                type="button"
+                onClick={onTriggerAiEssayJudge}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:opacity-95 text-white text-xs font-bold shadow-xs cursor-pointer shrink-0"
+              >
+                <Wand2 className="w-3.5 h-3.5" />
+                {attempt.aiJudged ? 'Chấm lại Tự luận bằng AI' : 'Chấm Tự luận bằng Gemini AI'}
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Teacher Feedback Banner (if graded with comment) */}
         {attempt.teacherComment && (
           <div className="rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 p-4 flex items-start gap-3">
@@ -322,6 +415,48 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Online Judge Verdict Bar & Question Grid */}
+      {!lockInfo.locked && attempt.results.length > 0 && (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              Bảng trạng thái Online Judge (Verdict Status)
+            </h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-400">
+                <VerdictBadge verdict="AC" /> {verdictCounts.AC}
+              </span>
+              <span className="inline-flex items-center gap-1 font-bold text-amber-700 dark:text-amber-400">
+                <VerdictBadge verdict="PA" /> {verdictCounts.PA}
+              </span>
+              <span className="inline-flex items-center gap-1 font-bold text-rose-700 dark:text-rose-400">
+                <VerdictBadge verdict="WA" /> {verdictCounts.WA}
+              </span>
+              <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-400">
+                <VerdictBadge verdict="UA" /> {verdictCounts.UA}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {attempt.results.map((res, idx) => {
+              const v = getResultVerdict(res);
+              return (
+                <button
+                  key={res.questionId}
+                  type="button"
+                  onClick={() => setFilter(v)}
+                  title={`Câu ${idx + 1}: ${VERDICT_META[v].label} (${res.earnedPoints.toFixed(2)}/${res.maxPoints.toFixed(2)} đ)`}
+                  className={`min-w-[34px] h-8 px-1.5 rounded-lg border font-mono text-xs font-extrabold cursor-pointer transition-transform hover:scale-105 ${VERDICT_META[v].cellClass}`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Lock Detailed Key until Exam Room Ends (if configured by Teacher) */}
       {lockInfo.locked ? (
@@ -343,19 +478,21 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
               Phân tích lời giải chi tiết từng câu
             </h2>
-            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-800">
               {(
                 [
                   { id: 'all', label: `Tất cả (${attempt.totalQuestions})` },
-                  { id: 'wrong', label: `Cần xem lại (${wrongQuestions.length})` },
-                  { id: 'correct', label: `Đúng (${attempt.fullyCorrectCount})` },
+                  { id: 'AC', label: `AC (${verdictCounts.AC})` },
+                  { id: 'PA', label: `PA (${verdictCounts.PA})` },
+                  { id: 'WA', label: `WA (${verdictCounts.WA})` },
+                  { id: 'UA', label: `UA (${verdictCounts.UA})` },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setFilter(t.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                     filter === t.id
                       ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400'
@@ -370,45 +507,34 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
           <div className="space-y-4">
             {filteredItems.map(({ q, idx, res }) => {
               const letters = ['A', 'B', 'C', 'D'];
+              const verdict = getResultVerdict(res);
               return (
                 <div
                   key={q.id}
                   className={`rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-3.5 ${
-                    q.type === 'essay'
-                      ? 'border-indigo-200 dark:border-indigo-500/30'
-                      : res.isFullyCorrect
-                        ? 'border-emerald-200 dark:border-emerald-500/30'
-                        : res.isPartiallyCorrect
-                          ? 'border-amber-200 dark:border-amber-500/30'
-                          : 'border-rose-200 dark:border-rose-500/30'
+                    verdict === 'AC'
+                      ? 'border-emerald-200 dark:border-emerald-500/30'
+                      : verdict === 'PA'
+                        ? 'border-amber-200 dark:border-amber-500/30'
+                        : verdict === 'UA'
+                          ? 'border-slate-200 dark:border-slate-700'
+                          : verdict === 'PENDING'
+                            ? 'border-indigo-200 dark:border-indigo-500/30'
+                            : 'border-rose-200 dark:border-rose-500/30'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="px-2.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-extrabold text-slate-700 dark:text-slate-200">
                         Câu {idx + 1}
                       </span>
-                      {q.type === 'essay' ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                          <PenLine className="w-3.5 h-3.5" />
-                          {isPending
-                            ? `Tự luận · Chờ chấm (tối đa ${res.maxPoints.toFixed(2)} đ)`
-                            : `Tự luận · Giáo viên chấm: ${res.earnedPoints.toFixed(2)}/${res.maxPoints.toFixed(2)} đ`}
-                        </span>
-                      ) : res.isFullyCorrect ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400">
-                          <CheckCircle2 className="w-4 h-4" /> Đúng (+{res.earnedPoints.toFixed(2)} đ)
-                        </span>
-                      ) : res.isPartiallyCorrect ? (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600 dark:text-amber-400">
-                          <AlertCircle className="w-4 h-4" /> Đúng {res.correctSubCount}/4 ý (+
-                          {res.earnedPoints.toFixed(2)} đ)
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400">
-                          <XCircle className="w-4 h-4" /> Sai (0/{res.maxPoints.toFixed(2)} đ)
-                        </span>
-                      )}
+                      <VerdictBadge verdict={verdict} showFullLabel />
+                      <span className="font-mono text-xs font-bold text-slate-600 dark:text-slate-300">
+                        {res.earnedPoints.toFixed(2)}/{res.maxPoints.toFixed(2)} đ
+                        {q.type === 'true_false' && typeof res.correctSubCount === 'number'
+                          ? ` (${res.correctSubCount}/4 ý đúng)`
+                          : ''}
+                      </span>
                     </div>
 
                     <button
@@ -508,13 +634,24 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                             ? res.userAnswer
                             : '(Bỏ trống)'}
                         </strong>
+                        {typeof res.parsedNumericValue === 'number' && (
+                          <span className="ml-1.5 text-xs text-slate-500">
+                            (giá trị trích xuất: <code>{res.parsedNumericValue}</code>)
+                          </span>
+                        )}
                       </span>
                       <span className="text-emerald-700 dark:text-emerald-400">
-                        Đáp số đúng:{' '}
+                        Đáp số chuẩn:{' '}
                         <strong className="font-mono">
                           {q.correctValue}
                           {q.unit ? ` ${q.unit}` : ''}
                         </strong>
+                        {q.tolerance > 0 && (
+                          <span className="ml-1 text-xs opacity-80">
+                            (sai số cho phép ±{q.tolerance}
+                            {q.toleranceType === 'percent' ? '%' : ''})
+                          </span>
+                        )}
                       </span>
                     </div>
                   )}
@@ -535,6 +672,42 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                           />
                         </div>
                       </div>
+
+                      {res.aiFeedback && (
+                        <div className="rounded-xl bg-violet-50/70 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/30 p-3.5 space-y-2 text-xs">
+                          <div className="font-extrabold text-violet-800 dark:text-violet-300 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Sparkles className="w-3.5 h-3.5" />
+                              Đánh giá từng bước từ Gemini AI Judge
+                            </span>
+                            {typeof res.aiScore === 'number' && (
+                              <span className="font-mono">
+                                AI đề xuất: {res.aiScore.toFixed(2)}/{res.maxPoints.toFixed(2)} đ
+                              </span>
+                            )}
+                          </div>
+                          {res.aiCriteria && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                <strong>Công thức:</strong> {res.aiCriteria.formula}
+                              </div>
+                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                <strong>Thay số / Đổi đơn vị:</strong> {res.aiCriteria.substitution}
+                              </div>
+                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                <strong>Kết quả:</strong> {res.aiCriteria.result}
+                              </div>
+                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                <strong>Đơn vị &amp; Trình bày:</strong> {res.aiCriteria.units}
+                              </div>
+                            </div>
+                          )}
+                          <div className="text-slate-800 dark:text-slate-200 leading-relaxed pt-1">
+                            <MathText text={res.aiFeedback} />
+                          </div>
+                        </div>
+                      )}
+
                       {res.teacherNote && (
                         <div className="rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-3 text-xs text-amber-900 dark:text-amber-200">
                           <strong>Nhận xét riêng của Giáo viên:</strong> {res.teacherNote}
