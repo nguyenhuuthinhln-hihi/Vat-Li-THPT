@@ -18,21 +18,26 @@ import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
 import { firebaseSyncService } from './services/firebaseSync';
 import { geminiConfigStorage } from './services/geminiAi';
-import { storageService } from './services/storage';
+import { examDraftStorage, storageService } from './services/storage';
 import type {
   AiExplainRequest,
   AnswerMap,
   AppStorageData,
   AppTab,
+  AutoSubmitReason,
   Exam,
   ExamAttempt,
+  ExamDraft,
   ExamMode,
+  ExamSecurityConfig,
   FirebaseConfig,
   GeminiConfig,
   Question,
   SyncConnectionState,
   UserRole,
+  ViolationEvent,
 } from './types';
+import { resolveExamSecurity } from './utils/examRandomizer';
 import { gradeExam } from './utils/scoring';
 
 const TEACHER_TABS: AppTab[] = [
@@ -86,12 +91,14 @@ export const App: React.FC = () => {
   const [activeSession, setActiveSession] = useState<{
     exam: Exam;
     mode: ExamMode;
+    initialDraft: ExamDraft | null;
   } | null>(null);
 
   const [lastResult, setLastResult] = useState<{
     exam: Exam;
     attempt: ExamAttempt;
   } | null>(null);
+  const restoredSessionRef = useRef(false);
 
   const currentUser = useMemo(() => {
     if (!storage.currentUserId) return null;
@@ -203,6 +210,32 @@ export const App: React.FC = () => {
     [storage.customExams],
   );
 
+  // Tự động khôi phục phòng thi nếu học sinh nhấn F5 / tải lại trang giữa giờ thi
+  useEffect(() => {
+    if (!currentUser || restoredSessionRef.current || activeSession) return;
+    restoredSessionRef.current = true;
+    const savedSess = examDraftStorage.getActiveSession();
+    if (!savedSess || savedSess.studentId !== currentUser.id) return;
+    const foundExam = allExamsCombined.find((e) => e.id === savedSess.examId);
+    const draft = examDraftStorage.loadDraft(currentUser.id, savedSess.examId);
+    if (foundExam && draft) {
+      setActiveSession({
+        exam: foundExam,
+        mode: draft.mode,
+        initialDraft: draft,
+      });
+    } else {
+      examDraftStorage.clearActiveSession();
+    }
+  }, [currentUser, allExamsCombined, activeSession]);
+
+  const studentDrafts = useMemo(() => {
+    if (!currentUser) return [];
+    return examDraftStorage.listDraftsForStudent(currentUser.id);
+    // Re-evaluate when returning from an active session or submitting
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, activeSession, lastResult]);
+
   const availableClasses = useMemo(() => {
     const set = new Set<string>(['10A1', '11A1', '12A1']);
     storage.accounts
@@ -267,8 +300,12 @@ export const App: React.FC = () => {
 
   // Exam & Attempt Handlers
   const handleStartExam = (exam: Exam, mode: ExamMode) => {
+    if (!currentUser) return;
     setLastResult(null);
-    setActiveSession({ exam, mode });
+    const existingDraft = examDraftStorage.loadDraft(currentUser.id, exam.id);
+    // Nếu đang có nháp thi thử cùng mode thì khôi phục nguyên vẹn (không reset thời gian)
+    const draftToUse = existingDraft && existingDraft.mode === mode ? existingDraft : null;
+    setActiveSession({ exam, mode, initialDraft: draftToUse });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -276,6 +313,9 @@ export const App: React.FC = () => {
     answers: AnswerMap;
     startedAt: string;
     durationSeconds: number;
+    violationCount: number;
+    violationLogs: ViolationEvent[];
+    autoSubmittedReason: AutoSubmitReason;
   }) => {
     if (!activeSession || !currentUser) return;
     const { attempt, wrongQuestions, correctQuestionIds } = gradeExam({
@@ -285,6 +325,9 @@ export const App: React.FC = () => {
       startedAt: params.startedAt,
       durationSeconds: params.durationSeconds,
       student: currentUser,
+      violationCount: params.violationCount,
+      violationLogs: params.violationLogs,
+      autoSubmittedReason: params.autoSubmittedReason,
     });
     setStorage((prev) =>
       storageService.recordAttempt(prev, currentUser.id, attempt, wrongQuestions, correctQuestionIds),
@@ -334,7 +377,11 @@ export const App: React.FC = () => {
   const syncExamsOnly = (next: AppStorageData) => {
     if (firebaseSyncService.isConnected() && !isApplyingRemoteRef.current) {
       void firebaseSyncService
-        .pushExamsConfig(next.customExams, next.examClassAssignments)
+        .pushExamsConfig(
+          next.customExams,
+          next.examClassAssignments,
+          next.examSecurityOverrides,
+        )
         .then((r) => {
           if (r.ok) setLastSyncedAt(new Date().toISOString());
         });
@@ -382,6 +429,15 @@ export const App: React.FC = () => {
     if (currentUser?.role !== 'teacher') return;
     setStorage((prev) => {
       const next = storageService.setExamAssignedClasses(prev, examId, classes);
+      syncExamsOnly(next);
+      return next;
+    });
+  };
+
+  const handleUpdateExamSecurity = (examId: string, security: ExamSecurityConfig) => {
+    if (currentUser?.role !== 'teacher') return;
+    setStorage((prev) => {
+      const next = storageService.setExamSecurityConfig(prev, examId, security);
       syncExamsOnly(next);
       return next;
     });
@@ -515,6 +571,9 @@ export const App: React.FC = () => {
           <ExamRunnerView
             exam={activeSession.exam}
             mode={activeSession.mode}
+            currentUser={currentUser}
+            security={resolveExamSecurity(activeSession.exam, storage.examSecurityOverrides)}
+            initialDraft={activeSession.initialDraft}
             onFinish={handleFinishExam}
             onCancel={() => setActiveSession(null)}
           />
@@ -522,6 +581,8 @@ export const App: React.FC = () => {
           <ExamResultView
             exam={lastResult.exam}
             attempt={lastResult.attempt}
+            viewerRole={currentUser.role}
+            security={resolveExamSecurity(lastResult.exam, storage.examSecurityOverrides)}
             onRetry={() => handleStartExam(lastResult.exam, lastResult.attempt.mode)}
             onReviewWrong={handlePracticeWrongQuestions}
             onAskAiExplain={(req) => setPendingExplain(req)}
@@ -566,12 +627,15 @@ export const App: React.FC = () => {
                 sampleExams={SAMPLE_EXAMS}
                 customExams={storage.customExams}
                 examClassAssignments={storage.examClassAssignments}
+                examSecurityOverrides={storage.examSecurityOverrides}
+                studentDrafts={studentDrafts}
                 availableClasses={availableClasses}
                 attempts={storage.attempts}
                 onStartExam={handleStartExam}
                 onEditCustomExam={handleEditCustomExam}
                 onDeleteCustomExam={handleDeleteCustomExam}
                 onUpdateExamClasses={handleUpdateExamClasses}
+                onUpdateExamSecurity={handleUpdateExamSecurity}
                 onGoToBuilder={() => {
                   setEditingExam(null);
                   handleNavigate('builder');
@@ -696,13 +760,16 @@ export const App: React.FC = () => {
         Vật lí THPT · Hệ thống Giáo viên – Học sinh chuẩn GDPT mới · Hiển thị công thức bằng KaTeX &amp; Trợ lý AI Gemini
       </footer>
 
-      <AiTutorWidget
-        currentUser={currentUser}
-        geminiConfig={geminiConfig}
-        pendingExplain={pendingExplain}
-        onConsumeExplain={() => setPendingExplain(null)}
-        onOpenAiSettings={() => setShowAiSettings(true)}
-      />
+      {/* Ẩn Gia sư AI trong lúc đang thi để chống gian lận */}
+      {activeSession?.mode !== 'exam' && (
+        <AiTutorWidget
+          currentUser={currentUser}
+          geminiConfig={geminiConfig}
+          pendingExplain={pendingExplain}
+          onConsumeExplain={() => setPendingExplain(null)}
+          onOpenAiSettings={() => setShowAiSettings(true)}
+        />
+      )}
 
       {showAiSettings && (
         <AiSettingsModal

@@ -11,6 +11,7 @@ import {
   Plus,
   Save,
   Settings,
+  ShieldAlert,
   Sparkles,
   Trash2,
   Upload,
@@ -19,12 +20,15 @@ import {
 } from 'lucide-react';
 import type {
   Exam,
+  ExamSecurityConfig,
   GeminiConfig,
   Grade,
   Question,
   QuestionType,
+  ResultReleasePolicy,
   TrueFalseStatement,
 } from '../types';
+import { DEFAULT_EXAM_SECURITY } from '../utils/examRandomizer';
 import { geminiAiService } from '../services/geminiAi';
 import {
   parseExamJsonFile,
@@ -83,6 +87,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   const [durationMinutes, setDurationMinutes] = useState(30);
   const [assignedClasses, setAssignedClasses] = useState<string[]>([]);
   const [newClassTag, setNewClassTag] = useState('');
+  const [security, setSecurity] = useState<ExamSecurityConfig>(() => ({
+    ...DEFAULT_EXAM_SECURITY,
+  }));
   const [questions, setQuestions] = useState<Question[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
@@ -192,6 +199,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       setGrade(editingExam.grade);
       setDurationMinutes(editingExam.durationMinutes);
       setAssignedClasses(editingExam.assignedClasses ?? []);
+      setSecurity(editingExam.security ? { ...DEFAULT_EXAM_SECURITY, ...editingExam.security } : { ...DEFAULT_EXAM_SECURITY });
       setQuestions(editingExam.questions);
       setActiveTab('manual');
       setStatusMessage(null);
@@ -408,6 +416,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       grade,
       durationMinutes: Math.max(5, Math.min(180, Number(durationMinutes) || 30)),
       assignedClasses,
+      security,
       questions,
       isCustom: true,
       createdAt: editingExam?.createdAt || new Date().toISOString(),
@@ -577,6 +586,114 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 +
               </button>
             </div>
+          </div>
+        </div>
+        {/* Online Judge Security & Anti-Cheating Config */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700 dark:text-slate-200">
+            <ShieldAlert className="w-4 h-4 text-rose-500" />
+            <span>Cài đặt Phòng thi Online Judge &amp; Chống gian lận</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+            <label className="md:col-span-5 flex items-start gap-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={security.strictMode}
+                onChange={(e) => setSecurity((prev) => ({ ...prev, strictMode: e.target.checked }))}
+                className="mt-0.5 rounded text-indigo-600"
+              />
+              <span>
+                <strong className="text-slate-900 dark:text-white">Chế độ thi nghiêm ngặt</strong>
+                <span className="block text-slate-500 mt-0.5">
+                  Bắt buộc Toàn màn hình, chặn copy/chuột phải, ghi nhật ký rời tab &amp; tự thu bài.
+                </span>
+              </span>
+            </label>
+
+            <div className="md:col-span-3 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
+              <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                Giới hạn vi phạm tự thu bài
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={10}
+                value={security.maxViolations}
+                onChange={(e) =>
+                  setSecurity((prev) => ({
+                    ...prev,
+                    maxViolations: Math.max(1, Math.min(10, Number(e.target.value) || 3)),
+                  }))
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono font-bold"
+              />
+            </div>
+
+            <div className="md:col-span-4 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2">
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={security.shuffleQuestions}
+                  onChange={(e) =>
+                    setSecurity((prev) => ({ ...prev, shuffleQuestions: e.target.checked }))
+                  }
+                  className="rounded text-indigo-600"
+                />
+                Xáo trộn thứ tự câu hỏi (theo mã HS)
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-700 dark:text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={security.shuffleOptions}
+                  onChange={(e) =>
+                    setSecurity((prev) => ({ ...prev, shuffleOptions: e.target.checked }))
+                  }
+                  className="rounded text-indigo-600"
+                />
+                Xáo trộn phương án A, B, C, D
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 text-xs items-end">
+            <div className="sm:col-span-6">
+              <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                Thời điểm mở xem đáp án &amp; lời giải chi tiết
+              </label>
+              <select
+                value={security.resultReleasePolicy}
+                onChange={(e) =>
+                  setSecurity((prev) => ({
+                    ...prev,
+                    resultReleasePolicy: e.target.value as ResultReleasePolicy,
+                  }))
+                }
+                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-semibold"
+              >
+                <option value="after_submit">Mở ngay sau khi học sinh nộp bài</option>
+                <option value="after_exam_end">Chỉ mở sau giờ đóng phòng thi (chống lộ đề)</option>
+              </select>
+            </div>
+
+            {security.resultReleasePolicy === 'after_exam_end' && (
+              <div className="sm:col-span-6">
+                <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Giờ mở đáp án (kết thúc toàn phòng thi)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={security.examEndTime ? security.examEndTime.slice(0, 16) : ''}
+                  onChange={(e) =>
+                    setSecurity((prev) => ({
+                      ...prev,
+                      examEndTime: e.target.value ? new Date(e.target.value).toISOString() : undefined,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                />
+              </div>
+            )}
           </div>
         </div>
       </div>

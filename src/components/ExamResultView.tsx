@@ -5,20 +5,33 @@ import {
   Award,
   CheckCircle2,
   Clock,
+  Lock,
   MessageSquareText,
   PenLine,
   RotateCcw,
+  ShieldAlert,
   Sparkles,
   Target,
   XCircle,
 } from 'lucide-react';
-import type { AiExplainRequest, Exam, ExamAttempt, Question, TrueFalseAnswer } from '../types';
+import type {
+  AiExplainRequest,
+  Exam,
+  ExamAttempt,
+  ExamSecurityConfig,
+  Question,
+  TrueFalseAnswer,
+  UserRole,
+} from '../types';
+import { isResultLockedForStudent } from '../utils/examRandomizer';
 import { formatDuration } from '../utils/scoring';
 import { MathText } from './MathText';
 
 interface ExamResultViewProps {
   exam: Exam;
   attempt: ExamAttempt;
+  viewerRole: UserRole;
+  security: ExamSecurityConfig;
   onRetry: () => void;
   onReviewWrong: (wrongQuestions: Question[]) => void;
   onAskAiExplain: (req: AiExplainRequest) => void;
@@ -64,12 +77,18 @@ function formatAnswersForAi(
 export const ExamResultView: React.FC<ExamResultViewProps> = ({
   exam,
   attempt,
+  viewerRole,
+  security,
   onRetry,
   onReviewWrong,
   onAskAiExplain,
   onBackToHub,
 }) => {
   const [filter, setFilter] = useState<'all' | 'wrong' | 'correct'>('all');
+  const lockInfo =
+    viewerRole === 'student' && attempt.mode === 'exam'
+      ? isResultLockedForStudent(security)
+      : { locked: false };
 
   const objectiveQuestionsCount = exam.questions.filter((q) => q.type !== 'essay').length;
   const accuracyPct =
@@ -261,6 +280,33 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
           </div>
         </div>
 
+        {/* Auto-submit & Proctoring Violation Notice */}
+        {(attempt.autoSubmittedReason === 'time_up' ||
+          attempt.autoSubmittedReason === 'max_violations' ||
+          (attempt.violationCount ?? 0) > 0) && (
+          <div className="rounded-2xl border border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10 p-4 flex items-start gap-3 text-xs sm:text-sm text-rose-900 dark:text-rose-200">
+            <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              {attempt.autoSubmittedReason === 'max_violations' && (
+                <div className="font-extrabold">
+                  Bài thi đã bị hệ thống tự động thu do vượt quá số lần vi phạm quy chế phòng thi.
+                </div>
+              )}
+              {attempt.autoSubmittedReason === 'time_up' && (
+                <div className="font-bold">
+                  Hết giờ làm bài (00:00) — Hệ thống đã tự động khóa và nộp bài của bạn.
+                </div>
+              )}
+              {(attempt.violationCount ?? 0) > 0 && (
+                <div>
+                  Số lần vi phạm ghi nhận trong phòng thi:{' '}
+                  <strong>{attempt.violationCount} lần</strong> (đã gửi kèm nhật ký thời gian tới Giáo viên).
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Teacher Feedback Banner (if graded with comment) */}
         {attempt.teacherComment && (
           <div className="rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 p-4 flex items-start gap-3">
@@ -277,8 +323,21 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
         )}
       </div>
 
-      {/* Filter Tabs */}
-      {attempt.results.length > 0 && (
+      {/* Lock Detailed Key until Exam Room Ends (if configured by Teacher) */}
+      {lockInfo.locked ? (
+        <div className="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-8 text-center space-y-2.5">
+          <Lock className="w-9 h-9 text-amber-600 dark:text-amber-400 mx-auto" />
+          <h2 className="text-base sm:text-lg font-extrabold text-amber-950 dark:text-amber-200">
+            Đáp án &amp; Lời giải chi tiết đang được khóa để chống lộ đề
+          </h2>
+          <p className="text-xs sm:text-sm text-amber-900/90 dark:text-amber-200/90 max-w-lg mx-auto leading-relaxed">
+            Bài làm của bạn đã được lưu an toàn. Theo cấu hình của Giáo viên, đáp án và lời giải chi tiết sẽ tự động mở sau{' '}
+            <strong>{lockInfo.unlockTimeText}</strong>.
+          </p>
+        </div>
+      ) : (
+        /* Filter Tabs */
+        attempt.results.length > 0 && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
@@ -495,7 +554,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
             })}
           </div>
         </>
-      )}
+      ))}
     </div>
   );
 };

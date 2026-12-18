@@ -10,6 +10,8 @@ import {
   PenLine,
   Save,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Wand2,
 } from 'lucide-react';
@@ -191,6 +193,8 @@ export const GradingView: React.FC<GradingViewProps> = ({
       'Điểm tự luận',
       'Điểm tổng (thang 10)',
       'Trạng thái',
+      'Số lần vi phạm',
+      'Hình thức nộp',
       'Thời gian làm',
       'Nhận xét giáo viên',
       'Ngày nộp',
@@ -205,6 +209,12 @@ export const GradingView: React.FC<GradingViewProps> = ({
       a.essayScore.toFixed(2),
       a.score10.toFixed(2),
       a.status === 'graded' ? 'Đã chấm' : 'Chưa chấm',
+      String(a.violationCount ?? 0),
+      a.autoSubmittedReason === 'max_violations'
+        ? 'Thu bài do vi phạm'
+        : a.autoSubmittedReason === 'time_up'
+          ? 'Tự nộp hết giờ'
+          : 'Thí sinh tự nộp',
       formatDuration(a.durationSeconds),
       `"${(a.teacherComment || '').replace(/"/g, '""')}"`,
       `"${new Date(a.finishedAt).toLocaleString('vi-VN')}"`,
@@ -444,9 +454,18 @@ export const GradingView: React.FC<GradingViewProps> = ({
                     </div>
                   </div>
                   <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>
-                      Tự động: {att.objectiveScore.toFixed(2)}
-                      {att.hasEssay ? ` · Tự luận: ${att.essayScore.toFixed(2)}/${att.essayMaxScore.toFixed(2)}` : ''}
+                    <span className="flex items-center gap-2">
+                      <span>
+                        Tự động: {att.objectiveScore.toFixed(2)}
+                        {att.hasEssay
+                          ? ` · Tự luận: ${att.essayScore.toFixed(2)}/${att.essayMaxScore.toFixed(2)}`
+                          : ''}
+                      </span>
+                      {(att.violationCount ?? 0) > 0 && (
+                        <span className="px-1.5 py-0.5 rounded bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 font-bold">
+                          {att.violationCount} vi phạm
+                        </span>
+                      )}
                     </span>
                     <span>
                       {new Date(att.finishedAt).toLocaleString('vi-VN', {
@@ -505,6 +524,62 @@ export const GradingView: React.FC<GradingViewProps> = ({
                     <Clock className="w-3 h-3" /> {formatDuration(activeAttempt.durationSeconds)}
                   </div>
                 </div>
+              </div>
+
+              {/* Anti-Cheating Proctoring Audit Log */}
+              <div
+                className={`rounded-2xl border p-4 space-y-2 text-xs ${
+                  (activeAttempt.violationCount ?? 0) > 0
+                    ? 'border-rose-200 dark:border-rose-500/30 bg-rose-50/70 dark:bg-rose-500/10'
+                    : 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-500/10'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-extrabold flex items-center gap-1.5">
+                    {(activeAttempt.violationCount ?? 0) > 0 ? (
+                      <>
+                        <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400" />
+                        <span className="text-rose-800 dark:text-rose-200">
+                          Giám sát phòng thi: Phát hiện {activeAttempt.violationCount} lần vi phạm
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <span className="text-emerald-800 dark:text-emerald-200">
+                          Giám sát phòng thi: Không ghi nhận vi phạm quy chế (0 lỗi)
+                        </span>
+                      </>
+                    )}
+                  </div>
+                  {activeAttempt.autoSubmittedReason === 'max_violations' && (
+                    <span className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                      Tự động thu bài do vượt quá giới hạn vi phạm
+                    </span>
+                  )}
+                  {activeAttempt.autoSubmittedReason === 'time_up' && (
+                    <span className="px-2 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-bold">
+                      Tự động nộp khi hết giờ (00:00)
+                    </span>
+                  )}
+                </div>
+
+                {Array.isArray(activeAttempt.violationLogs) &&
+                  activeAttempt.violationLogs.length > 0 && (
+                    <div className="pt-1.5 border-t border-rose-200/70 dark:border-rose-500/20 space-y-1 max-h-36 overflow-y-auto">
+                      {activeAttempt.violationLogs.map((log, i) => (
+                        <div
+                          key={log.id || i}
+                          className="text-rose-900 dark:text-rose-200 flex items-start gap-2"
+                        >
+                          <span className="font-mono font-bold shrink-0">
+                            [{new Date(log.timestamp).toLocaleTimeString('vi-VN')}]
+                          </span>
+                          <span>{log.message}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
               </div>
 
               {/* AI Grading Assistant Toolbar */}

@@ -1,5 +1,6 @@
 import type {
   AnswerMap,
+  AutoSubmitReason,
   EssayQuestion,
   Exam,
   ExamAttempt,
@@ -12,6 +13,7 @@ import type {
   TrueFalseQuestion,
   UserAccount,
   UserAnswer,
+  ViolationEvent,
 } from '../types';
 
 /**
@@ -152,12 +154,25 @@ export function gradeExam(params: {
   startedAt: string;
   durationSeconds: number;
   student: UserAccount;
+  violationCount?: number;
+  violationLogs?: ViolationEvent[];
+  autoSubmittedReason?: AutoSubmitReason;
 }): {
   attempt: ExamAttempt;
   wrongQuestions: Question[];
   correctQuestionIds: string[];
 } {
-  const { exam, answers, mode, startedAt, durationSeconds, student } = params;
+  const {
+    exam,
+    answers,
+    mode,
+    startedAt,
+    durationSeconds,
+    student,
+    violationCount = 0,
+    violationLogs = [],
+    autoSubmittedReason = 'manual',
+  } = params;
   const totalRawWeight = exam.questions.reduce((acc, q) => acc + getQuestionRawWeight(q), 0);
   const scale = totalRawWeight > 0 ? 10 / totalRawWeight : 0;
 
@@ -223,6 +238,9 @@ export function gradeExam(params: {
     score10,
     manualScoreOverride: null,
     teacherComment: '',
+    violationCount,
+    violationLogs,
+    autoSubmittedReason,
     totalQuestions: exam.questions.length,
     fullyCorrectCount,
     partialCount,

@@ -2,6 +2,9 @@ import type {
   AppStorageData,
   Exam,
   ExamAttempt,
+  ExamDraft,
+  ExamMode,
+  ExamSecurityConfig,
   Question,
   SharedAppData,
   ThemeMode,
@@ -11,6 +14,8 @@ import type {
 } from '../types';
 
 const STORAGE_KEY = 'vatli_thpt_data_v3';
+const DRAFTS_STORAGE_KEY = 'vatli_thpt_exam_drafts_v1';
+const ACTIVE_SESSION_KEY = 'vatli_thpt_active_exam_session_v1';
 const LEGACY_KEYS = ['vatli_thpt_data_v2', 'vatli_thpt_data_v1'];
 const CURRENT_VERSION = 3;
 
@@ -64,6 +69,7 @@ export function createDefaultStorageData(): AppStorageData {
     accounts: createDefaultAccounts(),
     customExams: [],
     examClassAssignments: {},
+    examSecurityOverrides: {},
     attempts: [],
     personalByUser: {},
   };
@@ -143,6 +149,10 @@ function cleanupAndNormalizeStorage(raw: unknown): AppStorageData {
       obj.examClassAssignments && typeof obj.examClassAssignments === 'object'
         ? (obj.examClassAssignments as Record<string, string[]>)
         : {},
+    examSecurityOverrides:
+      obj.examSecurityOverrides && typeof obj.examSecurityOverrides === 'object'
+        ? (obj.examSecurityOverrides as Record<string, ExamSecurityConfig>)
+        : {},
     attempts: cleanedAttempts,
     personalByUser: cleanedPersonal,
   };
@@ -213,6 +223,7 @@ export const storageService = {
       accounts: data.accounts.filter((a) => !isLegacyMockAccount(a)),
       customExams: data.customExams,
       examClassAssignments: data.examClassAssignments,
+      examSecurityOverrides: data.examSecurityOverrides,
       attempts: data.attempts.filter((a) => !isLegacyMockAttempt(a)),
       updatedAt: new Date().toISOString(),
     };
@@ -239,6 +250,10 @@ export const storageService = {
         shared.examClassAssignments && typeof shared.examClassAssignments === 'object'
           ? shared.examClassAssignments
           : data.examClassAssignments,
+      examSecurityOverrides:
+        shared.examSecurityOverrides && typeof shared.examSecurityOverrides === 'object'
+          ? shared.examSecurityOverrides
+          : data.examSecurityOverrides,
       attempts: incomingAttempts,
       currentUserId: currentUserStillValid ? data.currentUserId : null,
     };
@@ -603,6 +618,23 @@ export const storageService = {
     return next;
   },
 
+  setExamSecurityConfig(
+    data: AppStorageData,
+    examId: string,
+    security: ExamSecurityConfig,
+  ): AppStorageData {
+    const customExams = data.customExams.map((e) =>
+      e.id === examId ? { ...e, security, updatedAt: new Date().toISOString() } : e,
+    );
+    const examSecurityOverrides = {
+      ...data.examSecurityOverrides,
+      [examId]: security,
+    };
+    const next: AppStorageData = { ...data, customExams, examSecurityOverrides };
+    this.save(next);
+    return next;
+  },
+
   deleteCustomExam(data: AppStorageData, examId: string): AppStorageData {
     const customExams = data.customExams.filter((e) => e.id !== examId);
     const { [examId]: _removed, ...restAssignments } = data.examClassAssignments;
@@ -747,5 +779,81 @@ export const storageService = {
     const fresh = createDefaultStorageData();
     this.save(fresh);
     return fresh;
+  },
+};
+
+export function makeDraftKey(studentId: string, examId: string): string {
+  return `${studentId}__${examId}`;
+}
+
+export const examDraftStorage = {
+  loadAll(): Record<string, ExamDraft> {
+    try {
+      const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, ExamDraft>) : {};
+    } catch {
+      return {};
+    }
+  },
+
+  loadDraft(studentId: string, examId: string): ExamDraft | null {
+    const all = this.loadAll();
+    return all[makeDraftKey(studentId, examId)] || null;
+  },
+
+  saveDraft(draft: ExamDraft): void {
+    try {
+      const all = this.loadAll();
+      all[draft.draftKey] = draft;
+      localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(all));
+    } catch (err) {
+      console.error('Không thể lưu nháp bài làm:', err);
+    }
+  },
+
+  clearDraft(studentId: string, examId: string): void {
+    try {
+      const all = this.loadAll();
+      delete all[makeDraftKey(studentId, examId)];
+      localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(all));
+    } catch {
+      // Ignore
+    }
+  },
+
+  listDraftsForStudent(studentId: string): ExamDraft[] {
+    return Object.values(this.loadAll()).filter((d) => d.studentId === studentId);
+  },
+
+  setActiveSession(payload: { studentId: string; examId: string; mode: ExamMode }): void {
+    try {
+      localStorage.setItem(ACTIVE_SESSION_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore
+    }
+  },
+
+  getActiveSession(): { studentId: string; examId: string; mode: ExamMode } | null {
+    try {
+      const raw = localStorage.getItem(ACTIVE_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.studentId && parsed.examId && parsed.mode) {
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  },
+
+  clearActiveSession(): void {
+    try {
+      localStorage.removeItem(ACTIVE_SESSION_KEY);
+    } catch {
+      // Ignore
+    }
   },
 };

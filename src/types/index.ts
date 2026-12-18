@@ -112,6 +112,47 @@ export type Question =
   | ShortAnswerQuestion
   | EssayQuestion;
 
+export type ResultReleasePolicy = 'after_submit' | 'after_exam_end';
+
+export interface ExamSecurityConfig {
+  strictMode: boolean; // Bắt buộc Toàn màn hình + Chống rời tab/copy
+  maxViolations: number; // Mặc định 3 lần -> tự động thu bài
+  shuffleQuestions: boolean; // Xáo trộn thứ tự câu hỏi theo mã thí sinh
+  shuffleOptions: boolean; // Xáo trộn đáp án A, B, C, D theo mã thí sinh
+  resultReleasePolicy: ResultReleasePolicy; // Mở đáp án ngay sau nộp hoặc sau giờ kết thúc phòng thi
+  examEndTime?: string; // ISO string nếu resultReleasePolicy === 'after_exam_end'
+}
+
+export type ViolationType =
+  | 'tab_switch'
+  | 'window_blur'
+  | 'exit_fullscreen'
+  | 'context_menu'
+  | 'copy_paste';
+
+export interface ViolationEvent {
+  id: string;
+  type: ViolationType;
+  message: string;
+  timestamp: string;
+}
+
+export interface ExamDraft {
+  draftKey: string; // `${studentId}__${examId}`
+  examId: string;
+  studentId: string;
+  studentUsername: string;
+  mode: ExamMode;
+  startedAt: string;
+  deadlineAt: string;
+  answers: AnswerMap;
+  flaggedIds: Record<string, boolean>;
+  currentIndex: number;
+  violationCount: number;
+  violationLogs: ViolationEvent[];
+  updatedAt: string;
+}
+
 export interface Exam {
   id: string;
   title: string;
@@ -120,6 +161,7 @@ export interface Exam {
   durationMinutes: number;
   questions: Question[];
   assignedClasses?: string[]; // rỗng hoặc undefined = giao cho tất cả các lớp
+  security?: ExamSecurityConfig;
   isCustom?: boolean;
   createdBy?: string;
   createdAt: string;
@@ -156,6 +198,8 @@ export interface QuestionResult {
 export type ExamMode = 'practice' | 'exam';
 export type SubmissionStatus = 'pending_grading' | 'graded';
 
+export type AutoSubmitReason = 'manual' | 'time_up' | 'max_violations';
+
 export interface ExamAttempt {
   id: string;
   examId: string;
@@ -179,6 +223,9 @@ export interface ExamAttempt {
   teacherComment?: string;
   gradedBy?: string;
   gradedAt?: string;
+  violationCount?: number;
+  violationLogs?: ViolationEvent[];
+  autoSubmittedReason?: AutoSubmitReason;
   totalQuestions: number;
   fullyCorrectCount: number;
   partialCount: number;
@@ -207,6 +254,7 @@ export interface SharedAppData {
   accounts: UserAccount[];
   customExams: Exam[];
   examClassAssignments: Record<string, string[]>; // examId -> assigned classNames (empty = all)
+  examSecurityOverrides?: Record<string, ExamSecurityConfig>; // examId -> security config
   attempts: ExamAttempt[];
   updatedAt: string;
 }
@@ -218,6 +266,7 @@ export interface AppStorageData {
   accounts: UserAccount[];
   customExams: Exam[];
   examClassAssignments: Record<string, string[]>;
+  examSecurityOverrides: Record<string, ExamSecurityConfig>;
   attempts: ExamAttempt[];
   personalByUser: Record<string, UserPersonalData>;
 }

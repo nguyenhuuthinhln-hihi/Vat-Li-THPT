@@ -73,6 +73,11 @@ service cloud.firestore {
                     && request.resource.data.examId is string;
       allow update, delete: if true;
     }
+
+    // 4) Lưu nháp bài thi tự động (chống mất bài khi F5 / rớt mạng)
+    match /exam_drafts/{draftKey} {
+      allow read, write: if true;
+    }
   }
 }`;
 

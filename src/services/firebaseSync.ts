@@ -12,12 +12,21 @@ import {
   type Firestore,
   type Unsubscribe,
 } from 'firebase/firestore';
-import type { Exam, ExamAttempt, FirebaseConfig, SharedAppData, UserAccount } from '../types';
+import type {
+  Exam,
+  ExamAttempt,
+  ExamDraft,
+  ExamSecurityConfig,
+  FirebaseConfig,
+  SharedAppData,
+  UserAccount,
+} from '../types';
 import { isLegacyMockAccount, isLegacyMockAttempt } from './storage';
 
 const FIREBASE_CONFIG_KEY = 'vatli_thpt_firebase_config_v1';
 const USERS_COLLECTION = 'users';
 const SUBMISSIONS_COLLECTION = 'submissions';
+const DRAFTS_COLLECTION = 'exam_drafts';
 const EXAMS_COLLECTION = 'vatli_thpt_shared';
 const EXAMS_DOC_ID = 'exams_config';
 
@@ -180,6 +189,7 @@ export const firebaseSyncService = {
           ? (examsSnap.data() as {
               customExams?: Exam[];
               examClassAssignments?: Record<string, string[]>;
+              examSecurityOverrides?: Record<string, ExamSecurityConfig>;
             })
           : {};
 
@@ -187,6 +197,7 @@ export const firebaseSyncService = {
           accounts: accounts.length > 0 ? accounts : undefined,
           customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
           examClassAssignments: examsData.examClassAssignments,
+          examSecurityOverrides: examsData.examSecurityOverrides,
           attempts,
           updatedAt: new Date().toISOString(),
         });
@@ -217,11 +228,13 @@ export const firebaseSyncService = {
             const d = snap.data() as {
               customExams?: Exam[];
               examClassAssignments?: Record<string, string[]>;
+              examSecurityOverrides?: Record<string, ExamSecurityConfig>;
               updatedAt?: string;
             };
             callbacks.onRemoteUpdate({
               customExams: Array.isArray(d.customExams) ? d.customExams : [],
               examClassAssignments: d.examClassAssignments || {},
+              examSecurityOverrides: d.examSecurityOverrides || {},
               updatedAt: d.updatedAt || new Date().toISOString(),
             });
           }
@@ -319,6 +332,7 @@ export const firebaseSyncService = {
   async pushExamsConfig(
     customExams: Exam[],
     examClassAssignments: Record<string, string[]>,
+    examSecurityOverrides: Record<string, ExamSecurityConfig>,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
     try {
@@ -327,12 +341,42 @@ export const firebaseSyncService = {
         sanitizeForFirestore({
           customExams,
           examClassAssignments,
+          examSecurityOverrides,
           updatedAt: new Date().toISOString(),
         }),
       );
       return { ok: true };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Không thể đồng bộ bộ đề thi.' };
+    }
+  },
+
+  async upsertExamDraft(draft: ExamDraft): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      await setDoc(doc(dbInstance, DRAFTS_COLLECTION, draft.draftKey), sanitizeForFirestore(draft));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Không thể lưu nháp lên Firestore.' };
+    }
+  },
+
+  async fetchExamDraft(draftKey: string): Promise<ExamDraft | null> {
+    if (!dbInstance) return null;
+    try {
+      const snap = await getDoc(doc(dbInstance, DRAFTS_COLLECTION, draftKey));
+      return snap.exists() ? (snap.data() as ExamDraft) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  async deleteExamDraft(draftKey: string): Promise<void> {
+    if (!dbInstance) return;
+    try {
+      await deleteDoc(doc(dbInstance, DRAFTS_COLLECTION, draftKey));
+    } catch {
+      // Ignore
     }
   },
 
@@ -359,6 +403,7 @@ export const firebaseSyncService = {
         sanitizeForFirestore({
           customExams: shared.customExams,
           examClassAssignments: shared.examClassAssignments,
+          examSecurityOverrides: shared.examSecurityOverrides || {},
           updatedAt: new Date().toISOString(),
         }),
       );

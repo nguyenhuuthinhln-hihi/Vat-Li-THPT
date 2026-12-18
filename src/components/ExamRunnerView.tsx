@@ -1,25 +1,42 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Cloud,
   Eye,
   Flag,
+  Maximize2,
   PenLine,
+  Save,
   Send,
+  ShieldAlert,
+  ShieldCheck,
+  Shuffle,
+  UserCheck,
   XCircle,
 } from 'lucide-react';
 import type {
   AnswerMap,
+  AutoSubmitReason,
   Exam,
+  ExamDraft,
   ExamMode,
+  ExamSecurityConfig,
   Question,
   TrueFalseAnswer,
+  UserAccount,
   UserAnswer,
+  ViolationEvent,
+  ViolationType,
 } from '../types';
+import { firebaseSyncService } from '../services/firebaseSync';
+import { examDraftStorage, makeDraftKey } from '../services/storage';
+import { buildRandomizedExamQuestions } from '../utils/examRandomizer';
 import {
   evaluateQuestion,
   formatDuration,
@@ -31,10 +48,16 @@ import { MathText } from './MathText';
 interface ExamRunnerViewProps {
   exam: Exam;
   mode: ExamMode;
+  currentUser: UserAccount;
+  security: ExamSecurityConfig;
+  initialDraft: ExamDraft | null;
   onFinish: (params: {
     answers: AnswerMap;
     startedAt: string;
     durationSeconds: number;
+    violationCount: number;
+    violationLogs: ViolationEvent[];
+    autoSubmittedReason: AutoSubmitReason;
   }) => void;
   onCancel: () => void;
 }
@@ -49,47 +72,362 @@ const QUESTION_TYPE_LABELS: Record<Question['type'], string> = {
 export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   exam,
   mode,
+  currentUser,
+  security,
+  initialDraft,
   onFinish,
   onCancel,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
-  const [answers, setAnswers] = useState<AnswerMap>({});
-  const [flaggedIds, setFlaggedIds] = useState<Record<string, boolean>>({});
-  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const isStrictExam = mode === 'exam' && security.strictMode;
+  const maxViolations = Math.max(1, security.maxViolations || 3);
+  const draftKey = makeDraftKey(currentUser.id, exam.id);
 
-  const startedAtRef = useRef<string>(new Date().toISOString());
+  // Deterministic seeded randomization per student username + examId
+  const randomizedEntries = useMemo(
+    () =>
+      buildRandomizedExamQuestions({
+        exam,
+        studentSeed: currentUser.username,
+        shuffleQuestions: mode === 'exam' && security.shuffleQuestions,
+        shuffleOptions: mode === 'exam' && security.shuffleOptions,
+      }),
+    [exam, currentUser.username, mode, security.shuffleQuestions, security.shuffleOptions],
+  );
+
+  // Wall-clock deadline restored from draft (NEVER resets on F5!)
+  const startedAtRef = useRef<string>(initialDraft?.startedAt || new Date().toISOString());
+  const deadlineMsRef = useRef<number>(
+    initialDraft?.deadlineAt
+      ? new Date(initialDraft.deadlineAt).getTime()
+      : new Date(startedAtRef.current).getTime() + Math.max(1, exam.durationMinutes) * 60 * 1000,
+  );
+
+  const [currentIndex, setCurrentIndex] = useState<number>(() => {
+    const idx = initialDraft?.currentIndex ?? 0;
+    return Math.max(0, Math.min(idx, Math.max(0, randomizedEntries.length - 1)));
+  });
+  const [answers, setAnswers] = useState<AnswerMap>(() => initialDraft?.answers || {});
+  const [flaggedIds, setFlaggedIds] = useState<Record<string, boolean>>(
+    () => initialDraft?.flaggedIds || {},
+  );
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [violationCount, setViolationCount] = useState<number>(
+    () => initialDraft?.violationCount ?? 0,
+  );
+  const [violationLogs, setViolationLogs] = useState<ViolationEvent[]>(
+    () => initialDraft?.violationLogs || [],
+  );
+  const [lastViolationBanner, setLastViolationBanner] = useState<string>('');
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
+  const [lastSavedTime, setLastSavedTime] = useState<string>(() =>
+    initialDraft?.updatedAt
+      ? new Date(initialDraft.updatedAt).toLocaleTimeString('vi-VN')
+      : '',
+  );
+  const [cloudDraftSynced, setCloudDraftSynced] = useState<boolean>(false);
+
+  // Strict Fullscreen Gate
+  const [proctorStarted, setProctorStarted] = useState<boolean>(() => !isStrictExam);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
+  );
+
+  const computeRemaining = useCallback(() => {
+    return Math.max(0, Math.floor((deadlineMsRef.current - Date.now()) / 1000));
+  }, []);
+
+  const computeElapsed = useCallback(() => {
+    return Math.max(1, Math.floor((Date.now() - new Date(startedAtRef.current).getTime()) / 1000));
+  }, []);
+
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(() => computeRemaining());
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(() => computeElapsed());
+
+  // Refs to always access latest state inside timers/event listeners without stale closures
   const finishedRef = useRef<boolean>(false);
   const answersRef = useRef<AnswerMap>(answers);
   answersRef.current = answers;
+  const flaggedRef = useRef<Record<string, boolean>>(flaggedIds);
+  flaggedRef.current = flaggedIds;
+  const indexRef = useRef<number>(currentIndex);
+  indexRef.current = currentIndex;
+  const violationCountRef = useRef<number>(violationCount);
+  violationCountRef.current = violationCount;
+  const violationLogsRef = useRef<ViolationEvent[]>(violationLogs);
+  violationLogsRef.current = violationLogs;
+  const lastViolationEpochRef = useRef<number>(0);
+  const cloudSyncTimeoutRef = useRef<number | null>(null);
 
-  const totalExamSeconds = Math.max(60, exam.durationMinutes * 60);
-  const remainingSeconds = Math.max(0, totalExamSeconds - elapsedSeconds);
+  const buildCurrentDraft = useCallback((): ExamDraft => {
+    return {
+      draftKey,
+      examId: exam.id,
+      studentId: currentUser.id,
+      studentUsername: currentUser.username,
+      mode,
+      startedAt: startedAtRef.current,
+      deadlineAt: new Date(deadlineMsRef.current).toISOString(),
+      answers: answersRef.current,
+      flaggedIds: flaggedRef.current,
+      currentIndex: indexRef.current,
+      violationCount: violationCountRef.current,
+      violationLogs: violationLogsRef.current,
+      updatedAt: new Date().toISOString(),
+    };
+  }, [draftKey, exam.id, currentUser.id, currentUser.username, mode]);
 
+  const persistDraftNow = useCallback(
+    (immediateCloud = false) => {
+      if (finishedRef.current) return;
+      const draft = buildCurrentDraft();
+      examDraftStorage.saveDraft(draft);
+      setLastSavedTime(new Date(draft.updatedAt).toLocaleTimeString('vi-VN'));
+
+      if (firebaseSyncService.isConnected()) {
+        if (cloudSyncTimeoutRef.current) {
+          window.clearTimeout(cloudSyncTimeoutRef.current);
+        }
+        const pushFn = () => {
+          void firebaseSyncService.upsertExamDraft(draft).then((r) => {
+            if (r.ok) setCloudDraftSynced(true);
+          });
+        };
+        if (immediateCloud) {
+          pushFn();
+        } else {
+          cloudSyncTimeoutRef.current = window.setTimeout(pushFn, 1200);
+        }
+      }
+    },
+    [buildCurrentDraft],
+  );
+
+  // Sync draft immediately on first mount so F5 right away preserves deadlineAt
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
+    examDraftStorage.setActiveSession({
+      studentId: currentUser.id,
+      examId: exam.id,
+      mode,
+    });
+    persistDraftNow(true);
+    return () => {
+      if (cloudSyncTimeoutRef.current) {
+        window.clearTimeout(cloudSyncTimeoutRef.current);
+      }
+    };
+  }, [currentUser.id, exam.id, mode, persistDraftNow]);
 
+  // Also pull newer cloud draft on mount (handles switching device / reconnecting after offline)
   useEffect(() => {
-    if (mode === 'exam' && remainingSeconds === 0 && !finishedRef.current) {
+    if (!firebaseSyncService.isConnected()) return;
+    let cancelled = false;
+    void firebaseSyncService.fetchExamDraft(draftKey).then((remote) => {
+      if (cancelled || !remote || finishedRef.current) return;
+      const localUpdated = initialDraft?.updatedAt ? new Date(initialDraft.updatedAt).getTime() : 0;
+      const remoteUpdated = new Date(remote.updatedAt).getTime();
+      if (remoteUpdated > localUpdated) {
+        setAnswers(remote.answers || {});
+        setFlaggedIds(remote.flaggedIds || {});
+        setViolationCount((prev) => Math.max(prev, remote.violationCount || 0));
+        if (Array.isArray(remote.violationLogs) && remote.violationLogs.length > 0) {
+          setViolationLogs(remote.violationLogs);
+        }
+        // Keep earliest deadline so clock cannot be extended
+        const remoteDeadline = new Date(remote.deadlineAt).getTime();
+        if (Number.isFinite(remoteDeadline) && remoteDeadline < deadlineMsRef.current) {
+          deadlineMsRef.current = remoteDeadline;
+          startedAtRef.current = remote.startedAt;
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [draftKey, initialDraft?.updatedAt]);
+
+  const executeSubmit = useCallback(
+    (reason: AutoSubmitReason) => {
+      if (finishedRef.current) return;
       finishedRef.current = true;
+      setIsLocked(true);
+      setShowSubmitModal(false);
+
+      // Exit fullscreen gracefully if active
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+
+      examDraftStorage.clearDraft(currentUser.id, exam.id);
+      examDraftStorage.clearActiveSession();
+      if (firebaseSyncService.isConnected()) {
+        void firebaseSyncService.deleteExamDraft(draftKey);
+      }
+
+      const durationSeconds =
+        reason === 'time_up'
+          ? Math.max(1, exam.durationMinutes * 60)
+          : computeElapsed();
+
       onFinish({
         answers: answersRef.current,
         startedAt: startedAtRef.current,
-        durationSeconds: totalExamSeconds,
+        durationSeconds,
+        violationCount: violationCountRef.current,
+        violationLogs: violationLogsRef.current,
+        autoSubmittedReason: reason,
       });
-    }
-  }, [mode, remainingSeconds, onFinish, totalExamSeconds]);
-
-  const currentQuestion = exam.questions[currentIndex];
-  const answeredCount = useMemo(
-    () => exam.questions.filter((q) => isQuestionAnswered(q, answers[q.id])).length,
-    [exam.questions, answers],
+    },
+    [currentUser.id, exam.id, exam.durationMinutes, draftKey, computeElapsed, onFinish],
   );
+
+  // Wall-clock 1-second timer + Auto-Submit at 00:00
+  useEffect(() => {
+    const tick = () => {
+      if (finishedRef.current) return;
+      if (mode === 'exam') {
+        const rem = computeRemaining();
+        setRemainingSeconds(rem);
+        if (rem <= 0) {
+          executeSubmit('time_up');
+        }
+      } else {
+        setElapsedSeconds(computeElapsed());
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode, computeRemaining, computeElapsed, executeSubmit]);
+
+  // Violation recorder with 1.5s debounce so 1 tab switch doesn't double-fire blur + visibilitychange
+  const recordViolation = useCallback(
+    (type: ViolationType, message: string) => {
+      if (finishedRef.current || mode !== 'exam' || !proctorStarted) return;
+      const now = Date.now();
+      if (now - lastViolationEpochRef.current < 1500) return;
+      lastViolationEpochRef.current = now;
+
+      const event: ViolationEvent = {
+        id: `vio_${now}_${Math.random().toString(36).slice(2, 5)}`,
+        type,
+        message,
+        timestamp: new Date(now).toISOString(),
+      };
+
+      const nextCount = violationCountRef.current + 1;
+      const nextLogs = [...violationLogsRef.current, event];
+      violationCountRef.current = nextCount;
+      violationLogsRef.current = nextLogs;
+      setViolationCount(nextCount);
+      setViolationLogs(nextLogs);
+      setLastViolationBanner(
+        `CẢNH BÁO VI PHẠM (${nextCount}/${maxViolations}): ${message}!`,
+      );
+
+      persistDraftNow(true);
+
+      if (isStrictExam && nextCount >= maxViolations) {
+        setIsLocked(true);
+        window.setTimeout(() => {
+          executeSubmit('max_violations');
+        }, 900);
+      }
+    },
+    [mode, proctorStarted, maxViolations, isStrictExam, persistDraftNow, executeSubmit],
+  );
+
+  // Anti-Cheating Event Listeners (active in Exam mode once proctoring started)
+  useEffect(() => {
+    if (mode !== 'exam' || !proctorStarted) return;
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        recordViolation('tab_switch', 'Chuyển sang tab khác hoặc thu nhỏ trình duyệt');
+      }
+    };
+
+    const handleWindowBlur = () => {
+      recordViolation('window_blur', 'Rời khỏi cửa sổ phòng thi (mất tiêu điểm)');
+    };
+
+    const handleFullscreenChange = () => {
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (isStrictExam && !fs && !finishedRef.current) {
+        recordViolation('exit_fullscreen', 'Thoát chế độ Toàn màn hình khi đang thi');
+      }
+    };
+
+    const handleContextMenu = (e: MouseEvent) => {
+      e.preventDefault();
+      recordViolation('context_menu', 'Bấm chuột phải trong phòng thi');
+    };
+
+    const handleCopyCutPaste = (e: ClipboardEvent) => {
+      e.preventDefault();
+      const label =
+        e.type === 'paste'
+          ? 'Thao tác dán (Paste) không được phép trong phòng thi'
+          : 'Thao tác sao chép (Copy/Cut) đề thi không được phép';
+      recordViolation('copy_paste', label);
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Block Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+U, F12, PrintScreen shortcuts
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        ['c', 'v', 'x', 'u', 'p', 's'].includes(e.key.toLowerCase())
+      ) {
+        e.preventDefault();
+        recordViolation('copy_paste', `Sử dụng phím tắt bị cấm (Ctrl+${e.key.toUpperCase()})`);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('copy', handleCopyCutPaste);
+    document.addEventListener('cut', handleCopyCutPaste);
+    document.addEventListener('paste', handleCopyCutPaste);
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('copy', handleCopyCutPaste);
+      document.removeEventListener('cut', handleCopyCutPaste);
+      document.removeEventListener('paste', handleCopyCutPaste);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [mode, proctorStarted, isStrictExam, recordViolation]);
+
+  const enterFullscreenAndStart = async () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+      }
+    } catch {
+      // Some embedded/iOS browsers restrict requestFullscreen — still allow starting with listeners active
+    }
+    setProctorStarted(true);
+  };
+
+  const currentEntry = randomizedEntries[currentIndex];
+  const currentQuestion = currentEntry?.question;
+
+  const answeredCount = useMemo(
+    () =>
+      randomizedEntries.filter((entry) =>
+        isQuestionAnswered(entry.question, answers[entry.question.id]),
+      ).length,
+    [randomizedEntries, answers],
+  );
+
   const flaggedCount = useMemo(
     () => Object.values(flaggedIds).filter(Boolean).length,
     [flaggedIds],
@@ -101,24 +439,49 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   );
 
   const setAnswer = (questionId: string, value: UserAnswer) => {
-    setAnswers((prev) => ({ ...prev, [questionId]: value }));
+    if (isLocked) return;
+    setAnswers((prev) => {
+      const next = { ...prev, [questionId]: value };
+      answersRef.current = next;
+      return next;
+    });
+    // Auto-save ngay sau mỗi lần chọn / nhập
+    window.setTimeout(() => persistDraftNow(false), 0);
   };
 
   const toggleFlag = (questionId: string) => {
-    setFlaggedIds((prev) => ({ ...prev, [questionId]: !prev[questionId] }));
-  };
-
-  const handleConfirmSubmit = () => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onFinish({
-      answers,
-      startedAt: startedAtRef.current,
-      durationSeconds: Math.max(1, elapsedSeconds),
+    if (isLocked) return;
+    setFlaggedIds((prev) => {
+      const next = { ...prev, [questionId]: !prev[questionId] };
+      flaggedRef.current = next;
+      return next;
     });
+    window.setTimeout(() => persistDraftNow(false), 0);
   };
 
-  if (!currentQuestion) {
+  const goToIndex = (nextIdx: number) => {
+    const safe = Math.max(0, Math.min(randomizedEntries.length - 1, nextIdx));
+    setCurrentIndex(safe);
+    indexRef.current = safe;
+    window.setTimeout(() => persistDraftNow(false), 0);
+  };
+
+  const handleExitExam = () => {
+    if (
+      window.confirm(
+        'Bạn muốn tạm thoát khỏi phòng thi? Đáp án nháp và thời gian đếm ngược vẫn tiếp tục lưu để bạn quay lại làm tiếp.',
+      )
+    ) {
+      persistDraftNow(true);
+      examDraftStorage.clearActiveSession();
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {});
+      }
+      onCancel();
+    }
+  };
+
+  if (!currentQuestion || !currentEntry) {
     return (
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
         <p className="text-slate-600 dark:text-slate-400">Đề thi chưa có câu hỏi nào.</p>
@@ -133,6 +496,79 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     );
   }
 
+  // Strict Fullscreen Entry Gate
+  if (isStrictExam && !proctorStarted) {
+    return (
+      <div className="max-w-2xl mx-auto rounded-3xl border border-indigo-200 dark:border-indigo-500/30 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xl space-y-6">
+        <div className="flex items-start gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-rose-600 text-white flex items-center justify-center shrink-0">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+              Phòng thi Online Judge · Chế độ nghiêm ngặt
+            </span>
+            <h1 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+              {exam.title}
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-slate-500">
+              Thí sinh: <strong>{currentUser.fullName}</strong> (<code>@{currentUser.username}</code> · Lớp {currentUser.className})
+            </p>
+          </div>
+        </div>
+
+        {initialDraft && (
+          <div className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/40 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 font-semibold">
+            Đã khôi phục bài làm dở trước đó ({answeredCount}/{exam.questions.length} câu đã trả lời · còn{' '}
+            <span className="font-mono">{formatDuration(remainingSeconds)}</span> · vi phạm hiện tại: {violationCount}/{maxViolations}).
+          </div>
+        )}
+
+        <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+          <div className="font-bold text-slate-900 dark:text-white">Quy chế phòng thi bắt buộc:</div>
+          <ul className="list-disc list-inside space-y-1.5 leading-relaxed">
+            <li>
+              <strong>Toàn màn hình (Fullscreen):</strong> Hệ thống yêu cầu làm bài ở chế độ Toàn màn hình.
+            </li>
+            <li>
+              <strong>Giám sát chống gian lận:</strong> Không chuyển tab, không rời cửa sổ, không thoát toàn màn hình, không bấm chuột phải hoặc sao chép/dán đề bài.
+            </li>
+            <li>
+              <strong>Tự động thu bài:</strong> Vi phạm đủ <strong>{maxViolations} lần</strong> hoặc hết giờ (<code>00:00</code>) hệ thống sẽ lập tức khóa bài và tự động nộp.
+            </li>
+            <li>
+              <strong>Tự động lưu nháp:</strong> Mọi đáp án được lưu tức thì; nếu rớt mạng hoặc nhấn <code>F5</code>, bài làm và thời gian còn lại được giữ nguyên.
+            </li>
+            {(security.shuffleQuestions || security.shuffleOptions) && (
+              <li>
+                <strong>Đề thi mã hóa riêng:</strong> Thứ tự câu hỏi và các phương án A, B, C, D đã được xáo trộn độc lập theo mã thí sinh <code>@{currentUser.username}</code>.
+              </li>
+            )}
+          </ul>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <button
+            type="button"
+            onClick={handleExitExam}
+            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            Quay lại
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void enterFullscreenAndStart()}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/25 cursor-pointer"
+          >
+            <Maximize2 className="w-4 h-4" />
+            {initialDraft ? 'Vào Toàn màn hình & Tiếp tục thi' : 'Vào Toàn màn hình & Bắt đầu thi'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const isRevealed = mode === 'practice' && Boolean(revealedIds[currentQuestion.id]);
   const liveEval = isRevealed
     ? evaluateQuestion(
@@ -142,81 +578,181 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       )
     : null;
 
-  const isLowTime = mode === 'exam' && remainingSeconds <= 180;
+  // Red warning when under 5 minutes (< 300s)
+  const isUnderFiveMinutes = mode === 'exam' && remainingSeconds < 300;
   const currentEssayValue =
     currentQuestion.type === 'essay' && typeof answers[currentQuestion.id] === 'string'
       ? (answers[currentQuestion.id] as string)
       : '';
 
   return (
-    <div className="space-y-5">
-      {/* Top Runner Header */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (window.confirm('Bạn muốn thoát bài làm hiện tại? Tiến trình làm bài sẽ không được lưu.')) {
-                onCancel();
-              }
-            }}
-            className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
-            title="Quay lại"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span
-                className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                  mode === 'exam'
-                    ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300'
-                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                }`}
-              >
-                {mode === 'exam' ? 'Chế độ Thi thử / Kiểm tra' : 'Chế độ Luyện tập'}
-              </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Đã làm {answeredCount}/{exam.questions.length}
-              </span>
+    <div className={`space-y-4 ${mode === 'exam' ? 'select-none' : ''}`}>
+      {/* STICKY ONLINE JUDGE HEADER */}
+      <div className="sticky top-16 md:top-16 z-30 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md p-3.5 sm:p-4 shadow-md space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Exam Title + Candidate Info */}
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={handleExitExam}
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer shrink-0"
+              title="Tạm thoát phòng thi"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className={`text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                    mode === 'exam'
+                      ? 'bg-rose-100 text-rose-700 dark:bg-rose-500/20 dark:text-rose-300'
+                      : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  }`}
+                >
+                  {mode === 'exam'
+                    ? isStrictExam
+                      ? 'Phòng thi nghiêm ngặt'
+                      : 'Phòng thi bấm giờ'
+                    : 'Chế độ Luyện tập'}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                  <UserCheck className="w-3 h-3" />
+                  Thí sinh: <strong className="font-mono">@{currentUser.username}</strong>
+                </span>
+                {mode === 'exam' && (security.shuffleQuestions || security.shuffleOptions) && (
+                  <span
+                    className="hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    title="Thứ tự câu hỏi / phương án được xáo trộn theo mã thí sinh"
+                  >
+                    <Shuffle className="w-3 h-3" /> Đề mã hóa riêng
+                  </span>
+                )}
+              </div>
+              <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate mt-0.5">
+                {exam.title}
+              </h1>
             </div>
-            <h1 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white truncate mt-0.5">
-              {exam.title}
-            </h1>
+          </div>
+
+          {/* Timer + Violations + Auto-save + Submit */}
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 shrink-0">
+            {/* Violation Counter (Exam Mode) */}
+            {mode === 'exam' && (
+              <div
+                className={`inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold border ${
+                  violationCount > 0
+                    ? 'bg-rose-50 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-500/40'
+                    : 'bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                }`}
+                title="Số lần vi phạm quy chế phòng thi"
+              >
+                {violationCount > 0 ? (
+                  <ShieldAlert className="w-4 h-4" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4" />
+                )}
+                <span>
+                  Vi phạm: {violationCount}/{maxViolations}
+                </span>
+              </div>
+            )}
+
+            {/* Countdown Clock (Red pulsing when < 5 minutes) */}
+            <div
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-mono text-sm sm:text-base font-extrabold border ${
+                isUnderFiveMinutes
+                  ? 'bg-rose-600 text-white border-rose-700 shadow-md shadow-rose-500/30 animate-pulse'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white border-slate-200 dark:border-slate-700'
+              }`}
+              title={mode === 'exam' ? 'Thời gian còn lại' : 'Thời gian đã làm'}
+            >
+              <Clock className="w-4 h-4" />
+              {mode === 'exam' ? formatDuration(remainingSeconds) : formatDuration(elapsedSeconds)}
+            </div>
+
+            <button
+              type="button"
+              disabled={isLocked}
+              onClick={() => setShowSubmitModal(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              Nộp bài
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-mono text-sm font-bold border ${
-              isLowTime
-                ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-300 border-rose-300 dark:border-rose-500/40 animate-pulse'
-                : 'bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            {mode === 'exam' ? formatDuration(remainingSeconds) : formatDuration(elapsedSeconds)}
+        {/* Sub-row: Progress + Auto-save indicator + Re-enter fullscreen prompt */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-3">
+            <span>
+              Tiến độ: <strong className="text-slate-800 dark:text-slate-200">{answeredCount}/{randomizedEntries.length}</strong> câu
+            </span>
+            {lastSavedTime && (
+              <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
+                <Save className="w-3 h-3" />
+                Lưu nháp lúc {lastSavedTime}
+                {cloudDraftSynced && (
+                  <Cloud className="w-3 h-3 ml-0.5" aria-label="Đã đồng bộ nháp lên Cloud" />
+                )}
+              </span>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowSubmitModal(true)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold shadow-xs cursor-pointer"
-          >
-            <Send className="w-4 h-4" />
-            Nộp bài
-          </button>
+          {isStrictExam && !isFullscreen && !isLocked && (
+            <button
+              type="button"
+              onClick={() => void enterFullscreenAndStart()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+            >
+              <Maximize2 className="w-3 h-3" />
+              Quay lại Toàn màn hình ngay
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Main Content + Question Navigator */}
+      {/* Prominent Red Anti-Cheating Warning Banner */}
+      {lastViolationBanner && (
+        <div className="rounded-2xl border-2 border-rose-500 bg-rose-50 dark:bg-rose-500/15 p-4 flex flex-wrap items-center justify-between gap-3 text-rose-800 dark:text-rose-200 shadow-sm">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm font-bold leading-relaxed">
+              <div>{lastViolationBanner}</div>
+              <div className="text-xs font-medium opacity-90 mt-0.5">
+                {violationCount >= maxViolations
+                  ? 'Bạn đã vượt quá số lần vi phạm cho phép — Hệ thống đang khóa bài và tự động nộp!'
+                  : `Còn ${maxViolations - violationCount} lần cảnh báo trước khi hệ thống tự động thu bài. Mọi vi phạm đã được ghi nhật ký gửi Giáo viên.`}
+              </div>
+            </div>
+          </div>
+          {!isLocked && (
+            <button
+              type="button"
+              onClick={() => setLastViolationBanner('')}
+              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer shrink-0"
+            >
+              Đã hiểu
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Locked Auto-Submitting Overlay Banner */}
+      {isLocked && (
+        <div className="rounded-2xl border-2 border-indigo-500 bg-indigo-50 dark:bg-indigo-500/20 p-4 text-center text-sm font-extrabold text-indigo-800 dark:text-indigo-200">
+          Đã khóa toàn bộ ô nhập liệu — Hệ thống đang tự động nộp bài và chấm điểm...
+        </div>
+      )}
+
+      {/* Main Content + Question Navigator Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Question Card */}
         <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">
-                Câu {currentIndex + 1}/{exam.questions.length}
+                Câu {currentIndex + 1}/{randomizedEntries.length}
               </span>
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 {QUESTION_TYPE_LABELS[currentQuestion.type]}
@@ -225,15 +761,16 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
             <button
               type="button"
+              disabled={isLocked}
               onClick={() => toggleFlag(currentQuestion.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors disabled:opacity-40 cursor-pointer ${
                 flaggedIds[currentQuestion.id]
                   ? 'bg-amber-500 text-white border-amber-500'
                   : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-amber-400'
               }`}
             >
               <Flag className="w-3.5 h-3.5" />
-              {flaggedIds[currentQuestion.id] ? 'Đã gắn cờ xem lại' : 'Gắn cờ xem lại'}
+              {flaggedIds[currentQuestion.id] ? 'Đang đánh dấu xem lại' : 'Đánh dấu xem lại'}
             </button>
           </div>
 
@@ -242,13 +779,14 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             <MathText text={currentQuestion.prompt} />
           </div>
 
-          {/* Input Area */}
+          {/* Single Choice (with deterministic optionOrder mapping back to original index) */}
           {currentQuestion.type === 'single_choice' && (
             <div className="space-y-2.5">
-              {currentQuestion.options.map((opt, idx) => {
+              {currentEntry.optionOrder.map((origIdx, displayIdx) => {
                 const letters = ['A', 'B', 'C', 'D'];
-                const selected = answers[currentQuestion.id] === idx;
-                const isCorrectOpt = idx === currentQuestion.correctIndex;
+                const opt = currentQuestion.options[origIdx];
+                const selected = answers[currentQuestion.id] === origIdx;
+                const isCorrectOpt = origIdx === currentQuestion.correctIndex;
 
                 let stateClasses =
                   'border-slate-200 dark:border-slate-800 hover:border-indigo-400 bg-white dark:bg-slate-900';
@@ -267,10 +805,11 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
                 return (
                   <button
-                    key={idx}
+                    key={origIdx}
                     type="button"
-                    onClick={() => setAnswer(currentQuestion.id, idx)}
-                    className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3 transition-all cursor-pointer ${stateClasses}`}
+                    disabled={isLocked}
+                    onClick={() => setAnswer(currentQuestion.id, origIdx)}
+                    className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3 transition-all disabled:opacity-60 cursor-pointer ${stateClasses}`}
                   >
                     <span
                       className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${
@@ -283,7 +822,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                       }`}
                     >
-                      {letters[idx]}
+                      {letters[displayIdx]}
                     </span>
                     <span className="text-sm sm:text-[15px] text-slate-800 dark:text-slate-100 pt-0.5 leading-relaxed">
                       <MathText text={opt} />
@@ -294,6 +833,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             </div>
           )}
 
+          {/* True/False */}
           {currentQuestion.type === 'true_false' && (
             <div className="space-y-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -327,8 +867,9 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                       <div className="flex items-center gap-2 shrink-0">
                         <button
                           type="button"
+                          disabled={isLocked}
                           onClick={() => setChoice(true)}
-                          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all disabled:opacity-50 cursor-pointer ${
                             chosen === true
                               ? 'bg-emerald-600 text-white border-emerald-600'
                               : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
@@ -338,8 +879,9 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={isLocked}
                           onClick={() => setChoice(false)}
-                          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition-all disabled:opacity-50 cursor-pointer ${
                             chosen === false
                               ? 'bg-rose-600 text-white border-rose-600'
                               : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-rose-400'
@@ -352,7 +894,13 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                     {isRevealed && (
                       <div className="mt-2 text-xs font-semibold">
                         Đáp án chuẩn:{' '}
-                        <span className={stmt.isTrue ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                        <span
+                          className={
+                            stmt.isTrue
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-rose-600 dark:text-rose-400'
+                          }
+                        >
                           {stmt.isTrue ? 'Đúng' : 'Sai'}
                         </span>
                       </div>
@@ -363,6 +911,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             </div>
           )}
 
+          {/* Short Answer */}
           {currentQuestion.type === 'short_answer' && (
             <div className="space-y-3">
               <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -372,10 +921,15 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                 <input
                   type="text"
                   inputMode="decimal"
-                  value={typeof answers[currentQuestion.id] === 'string' ? (answers[currentQuestion.id] as string) : ''}
+                  disabled={isLocked}
+                  value={
+                    typeof answers[currentQuestion.id] === 'string'
+                      ? (answers[currentQuestion.id] as string)
+                      : ''
+                  }
                   onChange={(e) => setAnswer(currentQuestion.id, e.target.value)}
                   placeholder="Ví dụ: 2,5 hoặc 2.5"
-                  className="flex-1 px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-base font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
+                  className="flex-1 px-4 py-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-base font-bold text-slate-900 dark:text-white select-text focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 disabled:opacity-50"
                 />
                 {currentQuestion.unit && (
                   <span className="px-3 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-300">
@@ -397,12 +951,13 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             </div>
           )}
 
+          {/* Essay */}
           {currentQuestion.type === 'essay' && (
             <div className="space-y-3">
               <div className="flex items-center justify-between text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
                   <PenLine className="w-3.5 h-3.5" />
-                  Trình bày lời giải chi tiết (hỗ trợ gõ công thức LaTeX trong <code>$...$</code>):
+                  Trình bày lời giải chi tiết (hỗ trợ công thức LaTeX trong <code>$...$</code>):
                 </span>
                 <span className="text-slate-500 font-mono">
                   Trọng số: {currentQuestion.maxPoints}đ
@@ -411,10 +966,11 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
               <textarea
                 rows={7}
+                disabled={isLocked}
                 value={currentEssayValue}
                 onChange={(e) => setAnswer(currentQuestion.id, e.target.value)}
                 placeholder="Trình bày tóm tắt đề bài, đổi đơn vị, công thức áp dụng và kết quả cuối cùng..."
-                className="w-full p-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
+                className="w-full p-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm leading-relaxed select-text focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 disabled:opacity-50"
               />
 
               {currentEssayValue.includes('$') && (
@@ -427,14 +983,10 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                   </div>
                 </div>
               )}
-
-              <p className="text-xs text-slate-500">
-                Câu tự luận sẽ được lưu lại cùng bài nộp để Giáo viên chấm điểm và viết nhận xét.
-              </p>
             </div>
           )}
 
-          {/* Practice Mode: Instant Check & Explanation */}
+          {/* ONLY in Practice mode: Instant Check & Explanation (Strictly locked in Exam mode!) */}
           {mode === 'practice' && (
             <div className="pt-2">
               {!isRevealed ? (
@@ -502,19 +1054,20 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
             <button
               type="button"
-              disabled={currentIndex === 0}
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+              disabled={currentIndex === 0 || isLocked}
+              onClick={() => goToIndex(currentIndex - 1)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
               Câu trước
             </button>
 
-            {currentIndex < exam.questions.length - 1 ? (
+            {currentIndex < randomizedEntries.length - 1 ? (
               <button
                 type="button"
-                onClick={() => setCurrentIndex((i) => Math.min(exam.questions.length - 1, i + 1))}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:opacity-90 cursor-pointer"
+                disabled={isLocked}
+                onClick={() => goToIndex(currentIndex + 1)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-sm font-semibold hover:opacity-90 disabled:opacity-40 cursor-pointer"
               >
                 Câu tiếp
                 <ChevronRight className="w-4 h-4" />
@@ -522,8 +1075,9 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             ) : (
               <button
                 type="button"
+                disabled={isLocked}
                 onClick={() => setShowSubmitModal(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold disabled:opacity-40 cursor-pointer"
               >
                 <Send className="w-4 h-4" />
                 Nộp bài ngay
@@ -532,19 +1086,20 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           </div>
         </div>
 
-        {/* Question Palette Sidebar */}
-        <aside className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs space-y-4">
+        {/* Question Palette Sidebar (Grid 1..N) */}
+        <aside className="lg:col-span-4 lg:sticky lg:top-44 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-xs space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Bảng theo dõi câu hỏi
+              Bảng trạng thái câu hỏi (1..{randomizedEntries.length})
             </h2>
             <span className="text-xs font-semibold text-slate-500">
-              {answeredCount}/{exam.questions.length} đã làm
+              {answeredCount}/{randomizedEntries.length}
             </span>
           </div>
 
           <div className="grid grid-cols-5 sm:grid-cols-6 lg:grid-cols-5 gap-2">
-            {exam.questions.map((q, idx) => {
+            {randomizedEntries.map((entry, idx) => {
+              const q = entry.question;
               const answered = isQuestionAnswered(q, answers[q.id]);
               const flagged = Boolean(flaggedIds[q.id]);
               const isCurrent = idx === currentIndex;
@@ -557,6 +1112,8 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                 btnClass = ev.isFullyCorrect
                   ? 'bg-emerald-500 text-white border-emerald-600'
                   : 'bg-rose-500 text-white border-rose-600';
+              } else if (flagged) {
+                btnClass = 'bg-amber-500 text-white border-amber-600';
               } else if (answered) {
                 btnClass = 'bg-indigo-600 text-white border-indigo-600';
               }
@@ -565,59 +1122,84 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                 <button
                   key={q.id}
                   type="button"
-                  onClick={() => setCurrentIndex(idx)}
-                  className={`relative h-10 rounded-xl border text-xs font-bold transition-all cursor-pointer ${btnClass} ${
-                    isCurrent ? 'ring-2 ring-offset-2 ring-indigo-500 dark:ring-offset-slate-900' : ''
+                  disabled={isLocked}
+                  onClick={() => goToIndex(idx)}
+                  className={`relative h-10 rounded-xl border text-xs font-bold transition-all disabled:opacity-60 cursor-pointer ${btnClass} ${
+                    isCurrent
+                      ? 'ring-2 ring-offset-2 ring-indigo-500 dark:ring-offset-slate-900'
+                      : ''
                   }`}
                 >
                   {idx + 1}
                   {q.type === 'essay' && (
                     <span
                       title="Tự luận"
-                      className="absolute bottom-0.5 right-1 text-[8px] font-extrabold opacity-80"
+                      className="absolute bottom-0.5 right-1 text-[8px] font-extrabold opacity-85"
                     >
                       TL
                     </span>
-                  )}
-                  {flagged && (
-                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-white dark:border-slate-900" />
                   )}
                 </button>
               );
             })}
           </div>
 
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400">
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded bg-indigo-600 inline-block" />
-              Đã trả lời ({answeredCount})
+          {/* Color Legend */}
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 gap-1.5 text-xs text-slate-600 dark:text-slate-400">
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded bg-indigo-600 inline-block" /> Đã làm
+              </span>
+              <span className="font-mono font-bold">{answeredCount}</span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded bg-slate-200 dark:bg-slate-700 inline-block" />
-              Chưa làm ({exam.questions.length - answeredCount})
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded bg-slate-200 dark:bg-slate-700 inline-block" /> Chưa làm
+              </span>
+              <span className="font-mono font-bold">{randomizedEntries.length - answeredCount}</span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="w-3 h-3 rounded-full bg-amber-400 inline-block" />
-              Gắn cờ ({flaggedCount})
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-2">
+                <span className="w-3 h-3 rounded bg-amber-500 inline-block" /> Đang đánh dấu xem lại
+              </span>
+              <span className="font-mono font-bold">{flaggedCount}</span>
             </div>
           </div>
+
+          {mode === 'exam' && violationLogs.length > 0 && (
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+              <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                Nhật ký cảnh báo ({violationLogs.length}):
+              </div>
+              <div className="max-h-28 overflow-y-auto space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+                {violationLogs.map((v) => (
+                  <div key={v.id} className="leading-snug">
+                    <span className="font-mono text-rose-500 mr-1">
+                      [{new Date(v.timestamp).toLocaleTimeString('vi-VN')}]
+                    </span>
+                    {v.message}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </aside>
       </div>
 
       {/* Submit Confirmation Modal */}
-      {showSubmitModal && (
+      {showSubmitModal && !isLocked && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl">
             <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
               Xác nhận nộp bài?
             </h3>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
-              Bạn đã trả lời <strong>{answeredCount}/{exam.questions.length}</strong> câu hỏi
-              {flaggedCount > 0 ? ` và còn ${flaggedCount} câu đang gắn cờ xem lại` : ''}.
+              Bạn đã trả lời <strong>{answeredCount}/{randomizedEntries.length}</strong> câu hỏi
+              {flaggedCount > 0 ? ` và còn ${flaggedCount} câu đang đánh dấu xem lại` : ''}.
             </p>
-            {exam.questions.some((q) => q.type === 'essay') && (
-              <div className="mt-3 p-3 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 text-xs text-indigo-800 dark:text-indigo-300">
-                Đề có câu <strong>Tự luận</strong>: hệ thống sẽ chấm ngay các câu trắc nghiệm và gửi phần tự luận sang trang Chấm bài của Giáo viên.
+            {answeredCount < randomizedEntries.length && (
+              <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
+                Còn {randomizedEntries.length - answeredCount} câu chưa trả lời. Bạn vẫn muốn nộp bài ngay?
               </div>
             )}
             <div className="mt-5 flex items-center justify-end gap-2.5">
@@ -630,7 +1212,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={handleConfirmSubmit}
+                onClick={() => executeSubmit('manual')}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
               >
                 Nộp bài &amp; Chấm điểm

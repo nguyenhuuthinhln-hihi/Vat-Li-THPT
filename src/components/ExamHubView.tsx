@@ -7,24 +7,39 @@ import {
   GraduationCap,
   Layers,
   Play,
+  ShieldAlert,
+  Shuffle,
   Sparkles,
   Timer,
   Trash2,
   Users,
 } from 'lucide-react';
-import type { Exam, ExamAttempt, ExamMode, Grade, UserAccount } from '../types';
+import type {
+  Exam,
+  ExamAttempt,
+  ExamDraft,
+  ExamMode,
+  ExamSecurityConfig,
+  Grade,
+  ResultReleasePolicy,
+  UserAccount,
+} from '../types';
+import { resolveExamSecurity } from '../utils/examRandomizer';
 
 interface ExamHubViewProps {
   currentUser: UserAccount;
   sampleExams: Exam[];
   customExams: Exam[];
   examClassAssignments: Record<string, string[]>;
+  examSecurityOverrides: Record<string, ExamSecurityConfig>;
+  studentDrafts: ExamDraft[];
   availableClasses: string[];
   attempts: ExamAttempt[];
   onStartExam: (exam: Exam, mode: ExamMode) => void;
   onEditCustomExam: (exam: Exam) => void;
   onDeleteCustomExam: (examId: string) => void;
   onUpdateExamClasses: (examId: string, classes: string[]) => void;
+  onUpdateExamSecurity: (examId: string, security: ExamSecurityConfig) => void;
   onGoToBuilder: () => void;
 }
 
@@ -43,12 +58,15 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
   sampleExams,
   customExams,
   examClassAssignments,
+  examSecurityOverrides,
+  studentDrafts,
   availableClasses,
   attempts,
   onStartExam,
   onEditCustomExam,
   onDeleteCustomExam,
   onUpdateExamClasses,
+  onUpdateExamSecurity,
   onGoToBuilder,
 }) => {
   const isTeacher = currentUser.role === 'teacher';
@@ -56,6 +74,16 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
   const [assignModalExamId, setAssignModalExamId] = useState<string | null>(null);
   const [selectedClassesDraft, setSelectedClassesDraft] = useState<string[]>([]);
   const [customClassInput, setCustomClassInput] = useState('');
+
+  // Quick Exam Security modal for Teacher
+  const [securityModalExamId, setSecurityModalExamId] = useState<string | null>(null);
+  const [securityDraft, setSecurityDraft] = useState<ExamSecurityConfig | null>(null);
+
+  const draftByExamId = useMemo(() => {
+    const map = new Map<string, ExamDraft>();
+    studentDrafts.forEach((d) => map.set(d.examId, d));
+    return map;
+  }, [studentDrafts]);
 
   const allExams = useMemo(() => {
     const combined = [...customExams, ...sampleExams].map((exam) => ({
@@ -211,6 +239,8 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
             const essayCount = exam.questions.filter((q) => q.type === 'essay').length;
             const bestScore = bestScoreMap.get(exam.id);
             const assigned = exam.assignedClasses ?? [];
+            const sec = resolveExamSecurity(exam, examSecurityOverrides);
+            const activeDraft = draftByExamId.get(exam.id);
 
             return (
               <div
@@ -248,6 +278,22 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                     {/* Teacher-only actions */}
                     {isTeacher && (
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSecurityModalExamId(exam.id);
+                            setSecurityDraft(sec);
+                          }}
+                          title="Cài đặt phòng thi & chống gian lận"
+                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                            sec.strictMode
+                              ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100'
+                              : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200'
+                          }`}
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                          Phòng thi
+                        </button>
                         <button
                           type="button"
                           onClick={() => openAssignModal(exam)}
@@ -339,7 +385,25 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                         {essayCount} Tự luận
                       </span>
                     )}
+                    {sec.strictMode && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 font-semibold">
+                        <ShieldAlert className="w-3 h-3" />
+                        Nghiêm ngặt (≤{sec.maxViolations} lỗi)
+                      </span>
+                    )}
+                    {(sec.shuffleQuestions || sec.shuffleOptions) && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        <Shuffle className="w-3 h-3" />
+                        Xáo đề
+                      </span>
+                    )}
                   </div>
+
+                  {activeDraft && (
+                    <div className="mt-3 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      Đang có bài làm nháp chưa nộp — Bấm "{activeDraft.mode === 'exam' ? 'Tiếp tục thi' : 'Luyện tập'}" để khôi phục nguyên vẹn!
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2.5">
@@ -357,7 +421,11 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
                   >
                     <Timer className="w-4 h-4" />
-                    {isTeacher ? 'Xem thử đề' : 'Làm bài thi'}
+                    {activeDraft?.mode === 'exam'
+                      ? 'Tiếp tục thi'
+                      : isTeacher
+                        ? 'Thử phòng thi'
+                        : 'Vào phòng thi'}
                     <Play className="w-3 h-3 fill-current" />
                   </button>
                 </div>
@@ -438,6 +506,146 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
               >
                 Lưu phân lớp
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Teacher Exam Security Modal */}
+      {isTeacher && securityModalExamId && securityDraft && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl space-y-4">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-5 h-5 text-rose-500" />
+              <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                Cài đặt Phòng thi &amp; Chống gian lận
+              </h3>
+            </div>
+
+            <div className="space-y-3 text-xs sm:text-sm">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={securityDraft.strictMode}
+                  onChange={(e) =>
+                    setSecurityDraft({ ...securityDraft, strictMode: e.target.checked })
+                  }
+                  className="mt-0.5 rounded text-indigo-600"
+                />
+                <span>
+                  <strong>Chế độ thi nghiêm ngặt (Fullscreen + Anti-Cheat)</strong>
+                  <span className="block text-xs text-slate-500 mt-0.5">
+                    Bắt buộc Toàn màn hình, chặn chuột phải / copy-paste, ghi nhật ký rời tab.
+                  </span>
+                </span>
+              </label>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Số lần vi phạm tối đa trước khi tự thu bài
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={securityDraft.maxViolations}
+                  onChange={(e) =>
+                    setSecurityDraft({
+                      ...securityDraft,
+                      maxViolations: Math.max(1, Math.min(10, Number(e.target.value) || 3)),
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono font-bold"
+                />
+              </div>
+
+              <div className="space-y-2 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={securityDraft.shuffleQuestions}
+                    onChange={(e) =>
+                      setSecurityDraft({ ...securityDraft, shuffleQuestions: e.target.checked })
+                    }
+                    className="rounded text-indigo-600"
+                  />
+                  Xáo trộn thứ tự câu hỏi theo mã thí sinh
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={securityDraft.shuffleOptions}
+                    onChange={(e) =>
+                      setSecurityDraft({ ...securityDraft, shuffleOptions: e.target.checked })
+                    }
+                    className="rounded text-indigo-600"
+                  />
+                  Xáo trộn phương án A, B, C, D
+                </label>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Thời điểm mở xem đáp án &amp; lời giải
+                </label>
+                <select
+                  value={securityDraft.resultReleasePolicy}
+                  onChange={(e) =>
+                    setSecurityDraft({
+                      ...securityDraft,
+                      resultReleasePolicy: e.target.value as ResultReleasePolicy,
+                    })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold"
+                >
+                  <option value="after_submit">Mở ngay sau khi học sinh nộp bài</option>
+                  <option value="after_exam_end">Chỉ mở sau giờ đóng phòng thi</option>
+                </select>
+              </div>
+
+              {securityDraft.resultReleasePolicy === 'after_exam_end' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
+                    Giờ mở đáp án
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={securityDraft.examEndTime ? securityDraft.examEndTime.slice(0, 16) : ''}
+                    onChange={(e) =>
+                      setSecurityDraft({
+                        ...securityDraft,
+                        examEndTime: e.target.value
+                          ? new Date(e.target.value).toISOString()
+                          : undefined,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setSecurityModalExamId(null);
+                  setSecurityDraft(null);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateExamSecurity(securityModalExamId, securityDraft);
+                  setSecurityModalExamId(null);
+                  setSecurityDraft(null);
+                }}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Lưu cài đặt phòng thi
               </button>
             </div>
           </div>
