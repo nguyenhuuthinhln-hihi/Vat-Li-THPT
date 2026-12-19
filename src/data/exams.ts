@@ -152,7 +152,7 @@ const RAW_SAMPLE_EXAMS: Exam[] = [
         options: ['Tăng gấp 3 lần.', 'Tăng gấp 6 lần.', 'Tăng gấp 9 lần.', 'Giảm đi 3 lần.'],
         correctIndex: 2,
         explanation:
-          'Động năng $W_đ = \\frac{1}{2}mv^2$ tỉ lệ thuận với bình phương tốc độ nên khi $v$ tăng 3 lần thì $W_đ$ tăng $3^2 = 9$ lần.',
+          'Động năng $W_{\\text{đ}} = \\frac{1}{2}mv^2$ tỉ lệ thuận với bình phương tốc độ nên khi $v$ tăng 3 lần thì $W_{\\text{đ}}$ tăng $3^2 = 9$ lần.',
       },
       {
         id: 'e10-q8',
@@ -196,7 +196,7 @@ const RAW_SAMPLE_EXAMS: Exam[] = [
           { id: 'd', text: 'Tốc độ của vật ngay trước khi chạm đất là $20\\text{ m/s}$.', isTrue: true },
         ],
         explanation:
-          'a) Đúng: $W = mgh = 1 \\cdot 10 \\cdot 20 = 200\\text{ J}$.\nb) Sai: Cơ năng bảo toàn (không đổi).\nc) Đúng: Tại $h/2 = 10\\text{ m}$, $W_t = 100\\text{ J} = W_đ$.\nd) Đúng: $v = \\sqrt{2gh} = \\sqrt{2 \\cdot 10 \\cdot 20} = 20\\text{ m/s}$.',
+          'a) Đúng: $W = mgh = 1 \\cdot 10 \\cdot 20 = 200\\text{ J}$.\nb) Sai: Cơ năng bảo toàn (không đổi).\nc) Đúng: Tại $h/2 = 10\\text{ m}$, $W_t = 100\\text{ J} = W_{\\text{đ}}$.\nd) Đúng: $v = \\sqrt{2gh} = \\sqrt{2 \\cdot 10 \\cdot 20} = 20\\text{ m/s}$.',
       },
       {
         id: 'e10-q11',
@@ -465,14 +465,14 @@ const RAW_SAMPLE_EXAMS: Exam[] = [
         prompt:
           'Động năng tịnh tiến trung bình của phân tử khí lí tưởng ở nhiệt độ tuyệt đối $T$ được tính bởi biểu thức:',
         options: [
-          '$\\bar{E}_đ = \\frac{1}{2} k_B T$',
-          '$\\bar{E}_đ = \\frac{3}{2} k_B T$',
-          '$\\bar{E}_đ = \\frac{2}{3} k_B T$',
-          '$\\bar{E}_đ = 3 k_B T$',
+          '$\\bar{E}_{\\text{đ}} = \\frac{1}{2} k_B T$',
+          '$\\bar{E}_{\\text{đ}} = \\frac{3}{2} k_B T$',
+          '$\\bar{E}_{\\text{đ}} = \\frac{2}{3} k_B T$',
+          '$\\bar{E}_{\\text{đ}} = 3 k_B T$',
         ],
         correctIndex: 1,
         explanation:
-          'Theo thuyết động học phân tử chất khí, động năng tịnh tiến trung bình của mỗi phân tử khí lí tưởng là $\\bar{E}_đ = \\frac{3}{2}k_B T$.',
+          'Theo thuyết động học phân tử chất khí, động năng tịnh tiến trung bình của mỗi phân tử khí lí tưởng là $\\bar{E}_{\\text{đ}} = \\frac{3}{2}k_B T$.',
       },
       {
         id: 'e12-q6',

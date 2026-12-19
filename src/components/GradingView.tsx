@@ -18,7 +18,7 @@ import {
 import type { EssayQuestion, Exam, ExamAttempt, GeminiConfig, UserAccount } from '../types';
 import { geminiAiService } from '../services/geminiAi';
 import { applyTeacherGrading, formatDuration, getResultVerdict } from '../utils/scoring';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
 interface GradingViewProps {
@@ -759,7 +759,7 @@ export const GradingView: React.FC<GradingViewProps> = ({
 
                         {qObj && (
                           <div className="text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                            <MathText text={qObj.prompt} />
+                            <MathRenderer text={qObj.prompt} />
                           </div>
                         )}
 
@@ -769,7 +769,7 @@ export const GradingView: React.FC<GradingViewProps> = ({
                             Bài làm của học sinh:
                           </div>
                           <div className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
-                            <MathText text={studentAnswerText} />
+                            <MathRenderer text={studentAnswerText} />
                           </div>
                         </div>
 
@@ -783,7 +783,7 @@ export const GradingView: React.FC<GradingViewProps> = ({
                               )}
                             </div>
                             <div className="leading-relaxed">
-                              <MathText text={res.aiFeedback} />
+                              <MathRenderer text={res.aiFeedback} />
                             </div>
                           </div>
                         )}
@@ -795,7 +795,7 @@ export const GradingView: React.FC<GradingViewProps> = ({
                               <Sparkles className="w-3.5 h-3.5" /> Đáp án mẫu / Biểu điểm:
                             </strong>
                             <div>
-                              <MathText text={qObj.sampleAnswer} />
+                              <MathRenderer text={qObj.sampleAnswer} />
                             </div>
                           </div>
                         )}

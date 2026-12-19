@@ -43,7 +43,7 @@ import {
   getQuestionRawWeight,
   isQuestionAnswered,
 } from '../utils/scoring';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import {
   insertPhysicsSnippetIntoText,
   PhysicsMathToolbar,
@@ -807,7 +807,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
           {/* Prompt */}
           <div className="text-base leading-relaxed font-medium text-slate-900 dark:text-slate-100">
-            <MathText text={currentQuestion.prompt} />
+            <MathRenderer text={currentQuestion.prompt} />
           </div>
 
           {/* Single Choice (with deterministic optionOrder mapping back to original index) */}
@@ -856,7 +856,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                       {letters[displayIdx]}
                     </span>
                     <span className="text-sm sm:text-[15px] text-slate-800 dark:text-slate-100 pt-0.5 leading-relaxed">
-                      <MathText text={opt} />
+                      <MathRenderer text={opt} />
                     </span>
                   </button>
                 );
@@ -893,7 +893,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                         <span className="font-extrabold text-indigo-600 dark:text-indigo-400 mr-2">
                           {stmt.id})
                         </span>
-                        <MathText text={stmt.text} />
+                        <MathRenderer text={stmt.text} />
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <button
@@ -1017,7 +1017,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                     Xem trước công thức bài làm của bạn:
                   </div>
                   <div className="whitespace-pre-wrap leading-relaxed">
-                    <MathText text={currentEssayValue} />
+                    <MathRenderer text={currentEssayValue} />
                   </div>
                 </div>
               )}
@@ -1081,7 +1081,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                     </div>
                   )}
                   <div className="text-sm leading-relaxed text-slate-700 dark:text-slate-200">
-                    <MathText text={currentQuestion.explanation} />
+                    <MathRenderer text={currentQuestion.explanation} />
                   </div>
                 </div>
               )}

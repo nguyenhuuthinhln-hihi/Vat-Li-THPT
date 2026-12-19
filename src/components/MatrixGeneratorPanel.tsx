@@ -27,7 +27,7 @@ import {
   sampleMatrixExamFromBank,
 } from '../utils/physicsTaxonomy';
 import { geminiAiService } from '../services/geminiAi';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import { QuestionTagsBadge } from './QuestionTagsBadge';
 
 interface MatrixGeneratorPanelProps {
@@ -673,13 +673,13 @@ export const MatrixGeneratorPanel: React.FC<MatrixGeneratorPanelProps> = ({
                   </div>
 
                   <div className="text-slate-900 dark:text-slate-100 leading-relaxed">
-                    <MathText text={q.prompt} />
+                    <MathRenderer text={q.prompt} />
                   </div>
 
                   {q.type === 'single_choice' && (
                     <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
                       Đáp án: {['A', 'B', 'C', 'D'][q.correctIndex]}.{' '}
-                      <MathText text={q.options[q.correctIndex]} />
+                      <MathRenderer text={q.options[q.correctIndex]} />
                     </div>
                   )}
                   {q.type === 'true_false' && (

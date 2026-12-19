@@ -169,9 +169,9 @@ export const SAMPLE_LESSONS: Lesson[] = [
       {
         id: 'f10-3-2',
         name: 'Động năng & Định lí động năng',
-        latex: 'W_đ = \\frac{1}{2} m v^2 \\quad ; \\quad \\Delta W_đ = W_{đ2} - W_{đ1} = A_{\\text{ngoại lực}}',
+        latex: 'W_{\\text{đ}} = \\frac{1}{2} m v^2 \\quad ; \\quad \\Delta W_{\\text{đ}} = W_{\\text{đ}2} - W_{\\text{đ}1} = A_{\\text{ngoại lực}}',
         variables: [
-          { symbol: 'W_đ', meaning: 'Động năng của vật', unit: 'J' },
+          { symbol: 'W_{\\text{đ}}', meaning: 'Động năng của vật', unit: 'J' },
           { symbol: 'm', meaning: 'Khối lượng vật', unit: 'kg' },
           { symbol: 'v', meaning: 'Tốc độ vật', unit: 'm/s' },
         ],
@@ -179,7 +179,7 @@ export const SAMPLE_LESSONS: Lesson[] = [
       {
         id: 'f10-3-3',
         name: 'Thế năng trọng trường & Bảo toàn cơ năng',
-        latex: 'W_t = m g h \\quad ; \\quad W = W_đ + W_t = \\frac{1}{2}mv^2 + mgh = \\text{hằng số}',
+        latex: 'W_t = m g h \\quad ; \\quad W = W_{\\text{đ}} + W_t = \\frac{1}{2}mv^2 + mgh = \\text{hằng số}',
         variables: [
           { symbol: 'W_t', meaning: 'Thế năng trọng trường', unit: 'J' },
           { symbol: 'h', meaning: 'Độ cao so với mốc thế năng', unit: 'm' },
@@ -198,7 +198,7 @@ export const SAMPLE_LESSONS: Lesson[] = [
         problem:
           'Từ mặt đất, ném một quả bóng khối lượng $m = 0,5\\text{ kg}$ thẳng đứng lên cao với vận tốc ban đầu $v_0 = 10\\text{ m/s}$. Bỏ qua sức cản không khí, lấy $g = 10\\text{ m/s}^2$. Tìm độ cao cực đại và vị trí mà động năng bằng thế năng.',
         solution:
-          'Chọn mốc thế năng tại mặt đất ($h = 0$).\nCơ năng ban đầu: $W = \\frac{1}{2}mv_0^2 = \\frac{1}{2}\\cdot 0,5 \\cdot 10^2 = 25\\text{ J}$.\nTại độ cao cực đại $h_{\\max}$ ($v = 0$): $mgh_{\\max} = W \\Rightarrow h_{\\max} = \\frac{25}{0,5 \\cdot 10} = 5\\text{ m}$.\nKhi $W_đ = W_t \\Rightarrow W = 2W_t = 2mgh \\Rightarrow h = \\frac{h_{\\max}}{2} = 2,5\\text{ m}$.',
+          'Chọn mốc thế năng tại mặt đất ($h = 0$).\nCơ năng ban đầu: $W = \\frac{1}{2}mv_0^2 = \\frac{1}{2}\\cdot 0,5 \\cdot 10^2 = 25\\text{ J}$.\nTại độ cao cực đại $h_{\\max}$ ($v = 0$): $mgh_{\\max} = W \\Rightarrow h_{\\max} = \\frac{25}{0,5 \\cdot 10} = 5\\text{ m}$.\nKhi $W_{\\text{đ}} = W_t \\Rightarrow W = 2W_t = 2mgh \\Rightarrow h = \\frac{h_{\\max}}{2} = 2,5\\text{ m}$.',
         answer: '$h_{\\max} = 5\\text{ m}$ và $h = 2,5\\text{ m}$',
       },
     ],
@@ -530,7 +530,7 @@ export const SAMPLE_LESSONS: Lesson[] = [
       'Định luật Boyle (Đẳng nhiệt, $T = \\text{const}$): $p_1 V_1 = p_2 V_2$.',
       'Định luật Charles (Đẳng áp, $p = \\text{const}$): $\\frac{V_1}{T_1} = \\frac{V_2}{T_2}$.',
       'Quá trình đẳng tích ($V = \\text{const}$): $\\frac{p_1}{T_1} = \\frac{p_2}{T_2}$.',
-      'Động năng tịnh tiến trung bình của phân tử khí lí tưởng chỉ phụ thuộc vào nhiệt độ tuyệt đối $T$: $\\bar{E}_đ = \\frac{3}{2} k_B T$.',
+      'Động năng tịnh tiến trung bình của phân tử khí lí tưởng chỉ phụ thuộc vào nhiệt độ tuyệt đối $T$: $\\bar{E}_{\\text{đ}} = \\frac{3}{2} k_B T$.',
     ],
     formulas: [
       {
@@ -548,7 +548,7 @@ export const SAMPLE_LESSONS: Lesson[] = [
       {
         id: 'f12-2-2',
         name: 'Áp suất khí theo mô hình động học phân tử',
-        latex: 'p = \\frac{1}{3} \\mu m \\overline{v^2} = \\frac{2}{3} \\mu \\bar{E}_đ',
+        latex: 'p = \\frac{1}{3} \\mu m \\overline{v^2} = \\frac{2}{3} \\mu \\bar{E}_{\\text{đ}}',
         variables: [
           { symbol: '\\mu', meaning: 'Mật độ phân tử khí ($N/V$)', unit: 'm⁻³' },
           { symbol: '\\overline{v^2}', meaning: 'Trung bình của bình phương tốc độ phân tử', unit: 'm²/s²' },
@@ -557,9 +557,9 @@ export const SAMPLE_LESSONS: Lesson[] = [
       {
         id: 'f12-2-3',
         name: 'Động năng trung bình phân tử',
-        latex: '\\bar{E}_đ = \\frac{3}{2} k_B T \\quad \\left(k_B = 1,38\\times 10^{-23}\\text{ J/K}\\right)',
+        latex: '\\bar{E}_{\\text{đ}} = \\frac{3}{2} k_B T \\quad \\left(k_B = 1,38\\times 10^{-23}\\text{ J/K}\\right)',
         variables: [
-          { symbol: '\\bar{E}_đ', meaning: 'Động năng tịnh tiến trung bình mỗi phân tử', unit: 'J' },
+          { symbol: '\\bar{E}_{\\text{đ}}', meaning: 'Động năng tịnh tiến trung bình mỗi phân tử', unit: 'J' },
           { symbol: 'k_B', meaning: 'Hằng số Boltzmann', unit: 'J/K' },
         ],
       },

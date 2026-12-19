@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { AiChatMessage, AiExplainRequest, GeminiConfig, UserAccount } from '../types';
 import { geminiAiService } from '../services/geminiAi';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import {
   insertPhysicsSnippetIntoText,
   PhysicsMathToolbar,
@@ -259,7 +259,7 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
                       onClick={() => void sendMessageText(qp)}
                       className="w-full text-left px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400 text-xs text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
                     >
-                      <MathText text={qp} />
+                      <MathRenderer text={qp} />
                     </button>
                   ))}
                 </div>
@@ -279,7 +279,7 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
                       : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 rounded-bl-md shadow-2xs'
                   }`}
                 >
-                  <MathText text={msg.text} />
+                  <MathRenderer text={msg.text} />
                   {msg.role === 'model' && msg.modelUsed && (
                     <div className="mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800 text-[10px] font-mono text-slate-400">
                       {msg.fallbackNotice ? (

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, Sigma } from 'lucide-react';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 
 export interface PhysicsSymbolItem {
   id: string;
@@ -157,7 +157,7 @@ export const PhysicsMathToolbar: React.FC<PhysicsMathToolbarProps> = ({
               compact ? 'px-2 py-0.5 text-xs min-w-[30px]' : 'px-2.5 py-1 text-xs min-w-[34px]'
             }`}
           >
-            <MathText text={item.previewLatex} />
+            <MathRenderer text={item.previewLatex} />
           </button>
         ))}
 
@@ -197,7 +197,7 @@ export const PhysicsMathToolbar: React.FC<PhysicsMathToolbarProps> = ({
                   $$…$$
                 </span>
               ) : (
-                <MathText text={item.previewLatex} />
+                <MathRenderer text={item.previewLatex} />
               )}
             </button>
           ))}

@@ -16,7 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import type { Grade, Lesson } from '../types';
-import { FormulaBlock, MathText } from './MathText';
+import { PHYSICS_CONSTANTS } from '../data/constants';
+import { MathRenderer } from './MathRenderer';
 
 interface KnowledgeViewProps {
   lessons: Lesson[];
@@ -27,7 +28,7 @@ interface KnowledgeViewProps {
   onGoToExams?: () => void;
 }
 
-type GradeFilter = 'all' | 'bookmarked' | Grade;
+type GradeFilter = 'all' | 'bookmarked' | 'constants' | Grade;
 
 const GRADE_BADGE_STYLES: Record<Grade, string> = {
   10: 'bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
@@ -162,6 +163,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
             { id: 11, label: 'Vật lí 11' },
             { id: 12, label: 'Vật lí 12' },
             { id: 'bookmarked', label: `Đã đánh dấu (${bookmarkedIds.length})` },
+            { id: 'constants', label: `Bảng hằng số SI (${PHYSICS_CONSTANTS.length})` },
           ] as Array<{ id: GradeFilter; label: string }>
         ).map((pill) => {
           const active = gradeFilter === pill.id;
@@ -182,7 +184,66 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
         })}
       </div>
 
-      {/* Main Two-Column Layout */}
+      {/* Bảng Hằng số Vật lí chuẩn SI */}
+      {gradeFilter === 'constants' ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-indigo-50/70 to-sky-50/50 dark:from-indigo-950/30 dark:to-slate-900">
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              Bảng Hằng số Vật lí cơ bản (Hệ SI)
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+              Tra cứu nhanh các hằng số phổ biến dùng trong đề thi Tốt nghiệp THPT và bài tập Vật lí 10, 11, 12.
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs sm:text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-left text-slate-600 dark:text-slate-300">
+                  <th className="py-3 px-4 font-bold">Kí hiệu</th>
+                  <th className="py-3 px-4 font-bold">Tên hằng số</th>
+                  <th className="py-3 px-4 font-bold">Giá trị chuẩn SI</th>
+                  <th className="py-3 px-4 font-bold">Nhóm kiến thức</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                {PHYSICS_CONSTANTS.filter((c) => {
+                  const q = searchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return `${c.name} ${c.symbolLatex} ${c.valueLatex} ${c.category} ${c.note || ''}`
+                    .toLowerCase()
+                    .includes(q);
+                }).map((item) => (
+                  <tr
+                    key={item.id}
+                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="py-3 px-4 font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                      <MathRenderer latex={item.symbolLatex} />
+                    </td>
+                    <td className="py-3 px-4 text-slate-800 dark:text-slate-100">
+                      <div className="font-semibold">{item.name}</div>
+                      {item.note && (
+                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                          <MathRenderer text={item.note} />
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-slate-900 dark:text-white whitespace-nowrap">
+                      <MathRenderer latex={item.valueLatex} />
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                        {item.category}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+      /* Main Two-Column Layout */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Sidebar: Grade -> Chapter -> Lesson Tree */}
         <aside className="lg:col-span-4 space-y-4">
@@ -330,7 +391,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                   {activeLesson.title}
                 </h2>
                 <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-slate-700 dark:text-slate-300">
-                  <MathText text={activeLesson.summary} />
+                  <MathRenderer text={activeLesson.summary} />
                 </p>
               </div>
 
@@ -351,7 +412,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                           {i + 1}
                         </span>
                         <span>
-                          <MathText text={pt} />
+                          <MathRenderer text={pt} />
                         </span>
                       </li>
                     ))}
@@ -398,11 +459,11 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                         </div>
                         <div className="p-4 bg-white dark:bg-slate-900">
                           <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 px-4 py-3 text-center text-slate-900 dark:text-white">
-                            <FormulaBlock latex={formula.latex} />
+                            <MathRenderer latex={formula.latex} block />
                           </div>
                           {formula.note && (
                             <p className="mt-2.5 text-xs text-indigo-700 dark:text-indigo-300 italic">
-                              * <MathText text={formula.note} />
+                              * <MathRenderer text={formula.note} />
                             </p>
                           )}
 
@@ -420,10 +481,10 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                                 {formula.variables.map((v, idx) => (
                                   <tr key={idx}>
                                     <td className="py-2 pr-3 font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
-                                      <MathText text={`$${v.symbol}$`} />
+                                      <MathRenderer latex={v.symbol} />
                                     </td>
                                     <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">
-                                      <MathText text={v.meaning} />
+                                      <MathRenderer text={v.meaning} />
                                     </td>
                                     <td className="py-2 text-right font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
                                       {v.unit}
@@ -448,7 +509,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                   <ul className="space-y-2 list-disc list-inside text-sm text-amber-950/90 dark:text-amber-200/90 leading-relaxed">
                     {activeLesson.pitfalls.map((pitfall, idx) => (
                       <li key={idx}>
-                        <MathText text={pitfall} />
+                        <MathRenderer text={pitfall} />
                       </li>
                     ))}
                   </ul>
@@ -472,11 +533,11 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                             {ex.title}
                           </div>
                           <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                            <MathText text={ex.problem} />
+                            <MathRenderer text={ex.problem} />
                           </p>
                           <div className="mt-3 flex items-center justify-between gap-2">
                             <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                              Đáp số: <MathText text={ex.answer} />
+                              Đáp số: <MathRenderer text={ex.answer} />
                             </span>
                             <button
                               type="button"
@@ -496,7 +557,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                           </div>
                           {isOpen && (
                             <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-                              <MathText text={ex.solution} />
+                              <MathRenderer text={ex.solution} />
                             </div>
                           )}
                         </div>
@@ -513,6 +574,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
           )}
         </section>
       </div>
+      )}
     </div>
   );
 };

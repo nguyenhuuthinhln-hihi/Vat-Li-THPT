@@ -28,7 +28,7 @@ import type {
 } from '../types';
 import { isResultLockedForStudent } from '../utils/examRandomizer';
 import { formatDuration, getResultVerdict } from '../utils/scoring';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import { QuestionTagsBadge } from './QuestionTagsBadge';
 import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
@@ -579,7 +579,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                   </div>
 
                   <div className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                    <MathText text={q.prompt} />
+                    <MathRenderer text={q.prompt} />
                   </div>
 
                   {q.type === 'single_choice' && (
@@ -598,7 +598,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                         return (
                           <div key={optIdx} className={`p-2.5 rounded-xl border text-xs sm:text-sm ${cls}`}>
                             <span className="font-extrabold mr-1.5">{letters[optIdx]}.</span>
-                            <MathText text={opt} />
+                            <MathRenderer text={opt} />
                             {isChosen && !isRight && (
                               <span className="ml-2 text-[11px] font-bold text-rose-600 dark:text-rose-400">
                                 (Bạn chọn)
@@ -627,7 +627,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                           >
                             <span>
                               <strong className="mr-1">{stmt.id})</strong>
-                              <MathText text={stmt.text} />
+                              <MathRenderer text={stmt.text} />
                             </span>
                             <span className="text-xs font-semibold shrink-0">
                               Bạn chọn:{' '}
@@ -683,7 +683,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                           Bài làm bạn đã nộp:
                         </div>
                         <div className="whitespace-pre-wrap leading-relaxed">
-                          <MathText
+                          <MathRenderer
                             text={
                               typeof res.userAnswer === 'string' && res.userAnswer.trim()
                                 ? res.userAnswer
@@ -723,7 +723,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                             </div>
                           )}
                           <div className="text-slate-800 dark:text-slate-200 leading-relaxed pt-1">
-                            <MathText text={res.aiFeedback} />
+                            <MathRenderer text={res.aiFeedback} />
                           </div>
                         </div>
                       )}
@@ -740,7 +740,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                     <div className="font-bold text-indigo-700 dark:text-indigo-300 mb-1">
                       {q.type === 'essay' ? 'Gợi ý đáp án & Biểu điểm:' : 'Lời giải chi tiết:'}
                     </div>
-                    <MathText text={q.explanation} />
+                    <MathRenderer text={q.explanation} />
                   </div>
                 </div>
               );

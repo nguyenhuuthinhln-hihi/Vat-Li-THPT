@@ -15,7 +15,7 @@ import {
   getTopicsByGrade,
   PHYSICS_TOPICS,
 } from '../utils/physicsTaxonomy';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import { QuestionTagsBadge } from './QuestionTagsBadge';
 
 export type BankPoolItem = Question & {
@@ -349,13 +349,13 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                 )}
 
                 <div className="text-xs sm:text-sm text-slate-900 dark:text-slate-100 leading-relaxed">
-                  <MathText text={item.prompt} />
+                  <MathRenderer text={item.prompt} />
                 </div>
 
                 {item.type === 'single_choice' && (
                   <div className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
                     Đáp án: {['A', 'B', 'C', 'D'][item.correctIndex]}.{' '}
-                    <MathText text={item.options[item.correctIndex]} />
+                    <MathRenderer text={item.options[item.correctIndex]} />
                   </div>
                 )}
                 {item.type === 'short_answer' && (

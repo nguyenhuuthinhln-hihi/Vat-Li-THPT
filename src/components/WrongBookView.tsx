@@ -8,7 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { AiExplainRequest, Question, WrongQuestionEntry } from '../types';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import { QuestionTagsBadge } from './QuestionTagsBadge';
 
 interface WrongBookViewProps {
@@ -172,7 +172,7 @@ export const WrongBookView: React.FC<WrongBookViewProps> = ({
                 </div>
 
                 <div className="text-sm sm:text-[15px] font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                  <MathText text={q.prompt} />
+                  <MathRenderer text={q.prompt} />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -223,7 +223,7 @@ export const WrongBookView: React.FC<WrongBookViewProps> = ({
                       Đáp án đúng:{' '}
                       {q.type === 'single_choice' && (
                         <>
-                          {letters[q.correctIndex]}. <MathText text={q.options[q.correctIndex]} />
+                          {letters[q.correctIndex]}. <MathRenderer text={q.options[q.correctIndex]} />
                         </>
                       )}
                       {q.type === 'true_false' &&
@@ -235,7 +235,7 @@ export const WrongBookView: React.FC<WrongBookViewProps> = ({
                       )}
                     </div>
                     <div className="text-slate-700 dark:text-slate-200 leading-relaxed">
-                      <MathText text={q.explanation} />
+                      <MathRenderer text={q.explanation} />
                     </div>
                   </div>
                 )}

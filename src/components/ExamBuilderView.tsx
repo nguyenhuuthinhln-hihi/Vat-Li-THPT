@@ -59,7 +59,7 @@ import {
   SAMPLE_JSON_TEMPLATE,
   SAMPLE_SMART_TEXT,
 } from '../utils/examParser';
-import { MathText } from './MathText';
+import { MathRenderer } from './MathRenderer';
 import {
   insertPhysicsSnippetIntoText,
   PhysicsMathToolbar,
@@ -1262,12 +1262,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                       />
                     </div>
                     <div className="text-slate-800 dark:text-slate-100">
-                      <MathText text={q.prompt} />
+                      <MathRenderer text={q.prompt} />
                     </div>
                     {q.type === 'single_choice' && (
                       <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
                         Đáp án đúng: {['A', 'B', 'C', 'D'][q.correctIndex]}.{' '}
-                        <MathText text={q.options[q.correctIndex]} />
+                        <MathRenderer text={q.options[q.correctIndex]} />
                       </div>
                     )}
                     {q.type === 'true_false' && (
@@ -1692,7 +1692,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 p-4 space-y-3 min-h-[220px]">
               <div className="text-sm font-medium text-slate-900 dark:text-white leading-relaxed">
                 {mPrompt.trim() ? (
-                  <MathText text={mPrompt} />
+                  <MathRenderer text={mPrompt} />
                 ) : (
                   <span className="text-slate-400 italic">
                     Nội dung câu hỏi sẽ hiển thị sắc nét tại đây...
@@ -1712,7 +1712,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                       }`}
                     >
                       <strong className="mr-1.5">{letter}.</strong>
-                      <MathText text={mOptions[idx] || '...'} />
+                      <MathRenderer text={mOptions[idx] || '...'} />
                     </div>
                   ))}
                 </div>
@@ -1726,7 +1726,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                       className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex justify-between gap-2"
                     >
                       <span>
-                        <strong>{s.id})</strong> <MathText text={s.text || '...'} />
+                        <strong>{s.id})</strong> <MathRenderer text={s.text || '...'} />
                       </span>
                       <span className={s.isTrue ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>
                         {s.isTrue ? 'Đúng' : 'Sai'}
@@ -1747,7 +1747,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                   <strong className="text-indigo-700 dark:text-indigo-300">
                     {qType === 'essay' ? 'Đáp án mẫu / Biểu điểm: ' : 'Lời giải: '}
                   </strong>
-                  <MathText text={mExplanation.trim() || mEssaySample.trim()} />
+                  <MathRenderer text={mExplanation.trim() || mEssaySample.trim()} />
                 </div>
               )}
             </div>
@@ -1977,12 +1977,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                       </button>
                     </div>
                     <div className="text-slate-900 dark:text-slate-100 leading-relaxed">
-                      <MathText text={q.prompt} />
+                      <MathRenderer text={q.prompt} />
                     </div>
                     {q.type === 'single_choice' && (
                       <div className="text-emerald-700 dark:text-emerald-400 font-semibold">
                         Đáp án: {['A', 'B', 'C', 'D'][q.correctIndex]}.{' '}
-                        <MathText text={q.options[q.correctIndex]} />
+                        <MathRenderer text={q.options[q.correctIndex]} />
                       </div>
                     )}
                     {q.type === 'true_false' && (
@@ -1997,7 +1997,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     )}
                     <div className="text-slate-600 dark:text-slate-400 pt-1 border-t border-slate-200/70 dark:border-slate-700/70">
                       <strong>Lời giải: </strong>
-                      <MathText text={q.explanation} />
+                      <MathRenderer text={q.explanation} />
                     </div>
                   </div>
                 ))}
@@ -2083,7 +2083,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     />
                   </div>
                   <div className="text-slate-900 dark:text-slate-100">
-                    <MathText text={q.prompt} />
+                    <MathRenderer text={q.prompt} />
                   </div>
                 </div>
                 <button

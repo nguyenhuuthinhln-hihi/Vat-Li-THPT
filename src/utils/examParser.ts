@@ -493,7 +493,7 @@ Câu 2: Một vật khối lượng $m = 2\\text{ kg}$ trượt không ma sát t
 b) Sau $2\\text{ s}$, vận tốc của vật đạt $4\\text{ m/s}$.
 *c) Quãng đường vật đi được trong $2\\text{ s}$ đầu là $6\\text{ m}$.
 d) Động năng của vật tại thời điểm $t = 2\\text{ s}$ là $18\\text{ J}$.
-Lời giải: Theo định luật II Newton: $a = \\frac{F}{m} = \\frac{6}{2} = 3\\text{ m/s}^2$ (a đúng). Sau $2\\text{ s}$: $v = at = 6\\text{ m/s}$ (b sai), $s = \\frac{1}{2}at^2 = 6\\text{ m}$ (c đúng), $W_đ = \\frac{1}{2}mv^2 = 36\\text{ J}$ (d sai).
+Lời giải: Theo định luật II Newton: $a = \\frac{F}{m} = \\frac{6}{2} = 3\\text{ m/s}^2$ (a đúng). Sau $2\\text{ s}$: $v = at = 6\\text{ m/s}$ (b sai), $s = \\frac{1}{2}at^2 = 6\\text{ m}$ (c đúng), $W_{\\text{đ}} = \\frac{1}{2}mv^2 = 36\\text{ J}$ (d sai).
 
 Câu 3: Một ấm điện cung cấp nhiệt lượng $Q = 420\\text{ kJ}$ làm nóng $2\\text{ kg}$ nước từ $25^\\circ\\text{C}$ lên nhiệt độ cuối $t\\text{ }(^\\circ\\text{C})$. Biết nhiệt dung riêng của nước là $c = 4200\\text{ J/(kg.K)}$ và bỏ qua hao phí nhiệt. Tính nhiệt độ cuối $t$ (theo $^\\circ\\text{C}$).
 Đáp án: 75 ± 0,1 | °C

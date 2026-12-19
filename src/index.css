@@ -1,29 +1,105 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-sans: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
 @layer base {
-  body {
-    font-family: "Be Vietnam Pro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
   }
 
-  code, pre, .font-mono {
-    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  body {
+    font-family: var(--font-sans);
+    line-height: 1.65;
+    font-feature-settings: "kern" 1, "liga" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code,
+  pre,
+  kbd,
+  samp,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Tối ưu hiển thị công thức KaTeX cho tài liệu khoa học */
-.katex-display {
-  margin: 0.75rem 0;
-  padding: 0.5rem 0.25rem;
+/* =========================================================
+ * Chuẩn hóa hiển thị công thức Toán – Vật lí (KaTeX)
+ * - Thoáng dòng cho dấu tiếng Việt (ư, ơ, ệ, ử, ẫ, ậ)
+ * - Không vỡ khung trên điện thoại (cuộn ngang block math)
+ * - Rõ nét đồng nhất cả Light Mode và Dark Mode
+ * ========================================================= */
+.math-renderer {
+  line-height: 1.75;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.math-inline {
+  display: inline;
+  padding: 0 0.06em;
+}
+
+.math-block {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 0.65rem 0;
+  padding: 0.5rem 0.35rem;
   overflow-x: auto;
   overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  text-align: center;
 }
 
 .katex {
   font-size: 1.04em;
+  line-height: 1.35;
+  color: inherit;
 }
 
-/* Custom scrollbar thanh mảnh */
+/* Văn bản tiếng Việt bên trong \text{...} của KaTeX dùng Be Vietnam Pro để không vỡ dấu */
+.katex .text,
+.katex .mord.text {
+  font-family: var(--font-sans);
+}
+
+.katex-display {
+  margin: 0.25rem 0;
+  padding: 0.25rem 0.15rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+.katex-display > .katex {
+  white-space: nowrap;
+}
+
+/* Tránh lỗi hiển thị nhòe hoặc chìm màu công thức trong Dark Mode */
+.dark .katex {
+  color: inherit;
+}
+
+.katex-error {
+  color: #e11d48;
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+}
+
+.dark .katex-error {
+  color: #fb7185;
+}
+
+/* Custom scrollbar thanh mảnh cho công thức dài & bảng dữ liệu */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -34,10 +110,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(148, 163, 184, 0.42);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.65);
+  background: rgba(100, 116, 139, 0.68);
 }
