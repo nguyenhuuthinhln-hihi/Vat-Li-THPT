@@ -19,6 +19,7 @@ import type {
   ExamDraft,
   ExamSecurityConfig,
   FirebaseConfig,
+  Question,
   SharedAppData,
   UserAccount,
 } from '../types';
@@ -189,6 +190,7 @@ export const firebaseSyncService = {
         const examsData = examsSnap.exists()
           ? (examsSnap.data() as {
               customExams?: Exam[];
+              questionBank?: Question[];
               examClassAssignments?: Record<string, string[]>;
               examSecurityOverrides?: Record<string, ExamSecurityConfig>;
               examContestOverrides?: Record<string, ExamContestConfig>;
@@ -198,6 +200,7 @@ export const firebaseSyncService = {
         callbacks.onRemoteUpdate({
           accounts: accounts.length > 0 ? accounts : undefined,
           customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
+          questionBank: Array.isArray(examsData.questionBank) ? examsData.questionBank : undefined,
           examClassAssignments: examsData.examClassAssignments,
           examSecurityOverrides: examsData.examSecurityOverrides,
           examContestOverrides: examsData.examContestOverrides,
@@ -230,6 +233,7 @@ export const firebaseSyncService = {
           if (snap.exists()) {
             const d = snap.data() as {
               customExams?: Exam[];
+              questionBank?: Question[];
               examClassAssignments?: Record<string, string[]>;
               examSecurityOverrides?: Record<string, ExamSecurityConfig>;
               examContestOverrides?: Record<string, ExamContestConfig>;
@@ -237,6 +241,7 @@ export const firebaseSyncService = {
             };
             callbacks.onRemoteUpdate({
               customExams: Array.isArray(d.customExams) ? d.customExams : [],
+              questionBank: Array.isArray(d.questionBank) ? d.questionBank : undefined,
               examClassAssignments: d.examClassAssignments || {},
               examSecurityOverrides: d.examSecurityOverrides || {},
               examContestOverrides: d.examContestOverrides || {},
@@ -339,6 +344,7 @@ export const firebaseSyncService = {
     examClassAssignments: Record<string, string[]>,
     examSecurityOverrides: Record<string, ExamSecurityConfig>,
     examContestOverrides: Record<string, ExamContestConfig>,
+    questionBank?: Question[],
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
     try {
@@ -346,6 +352,7 @@ export const firebaseSyncService = {
         doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID),
         sanitizeForFirestore({
           customExams,
+          ...(questionBank ? { questionBank } : {}),
           examClassAssignments,
           examSecurityOverrides,
           examContestOverrides,
@@ -409,6 +416,7 @@ export const firebaseSyncService = {
         doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID),
         sanitizeForFirestore({
           customExams: shared.customExams,
+          questionBank: shared.questionBank || [],
           examClassAssignments: shared.examClassAssignments,
           examSecurityOverrides: shared.examSecurityOverrides || {},
           examContestOverrides: shared.examContestOverrides || {},
@@ -467,6 +475,7 @@ export const firebaseSyncService = {
       const examsData = examsSnap.exists()
         ? (examsSnap.data() as {
             customExams?: Exam[];
+            questionBank?: Question[];
             examClassAssignments?: Record<string, string[]>;
           })
         : {};
@@ -476,6 +485,7 @@ export const firebaseSyncService = {
         data: {
           accounts: accounts.length > 0 ? accounts : undefined,
           customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
+          questionBank: Array.isArray(examsData.questionBank) ? examsData.questionBank : undefined,
           examClassAssignments: examsData.examClassAssignments,
           attempts,
           updatedAt: new Date().toISOString(),

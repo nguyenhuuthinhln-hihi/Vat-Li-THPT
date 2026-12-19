@@ -487,11 +487,30 @@ export const App: React.FC = () => {
           next.examClassAssignments,
           next.examSecurityOverrides,
           next.examContestOverrides,
+          next.questionBank,
         )
         .then((r) => {
           if (r.ok) setLastSyncedAt(new Date().toISOString());
         });
     }
+  };
+
+  const handleSaveQuestionsToBank = (incoming: Question[]) => {
+    if (currentUser?.role !== 'teacher') return;
+    setStorage((prev) => {
+      const next = storageService.saveBankQuestions(prev, incoming);
+      syncExamsOnly(next);
+      return next;
+    });
+  };
+
+  const handleDeleteBankQuestion = (questionId: string) => {
+    if (currentUser?.role !== 'teacher') return;
+    setStorage((prev) => {
+      const next = storageService.deleteBankQuestion(prev, questionId);
+      syncExamsOnly(next);
+      return next;
+    });
   };
 
   const handleSaveCustomExam = (exam: Exam) => {
@@ -743,6 +762,7 @@ export const App: React.FC = () => {
                     storageService.toggleCompletedLesson(prev, currentUser.id, lid),
                   )
                 }
+                onGoToExams={() => handleNavigate('exams')}
               />
             )}
 
@@ -806,12 +826,16 @@ export const App: React.FC = () => {
             {isTeacher && activeTab === 'builder' && (
               <ExamBuilderView
                 editingExam={editingExam}
+                allExams={allExamsCombined}
+                teacherQuestionBank={storage.questionBank}
                 availableClasses={availableClasses}
                 geminiConfig={geminiConfig}
                 onOpenAiSettings={() => setShowAiSettings(true)}
                 onSaveExam={handleSaveCustomExam}
                 onSaveAndStart={handleSaveAndStartExam}
                 onClearEditing={() => setEditingExam(null)}
+                onSaveQuestionsToBank={handleSaveQuestionsToBank}
+                onDeleteBankQuestion={handleDeleteBankQuestion}
               />
             )}
 

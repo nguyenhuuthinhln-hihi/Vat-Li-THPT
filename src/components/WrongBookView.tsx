@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { AiExplainRequest, Question, WrongQuestionEntry } from '../types';
 import { MathText } from './MathText';
+import { QuestionTagsBadge } from './QuestionTagsBadge';
 
 interface WrongBookViewProps {
   entries: WrongQuestionEntry[];
@@ -135,6 +136,12 @@ export const WrongBookView: React.FC<WrongBookViewProps> = ({
                     <span className="px-2.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 text-xs font-bold">
                       Sai {entry.wrongCount} lần
                     </span>
+                    <QuestionTagsBadge
+                      grade={q.grade}
+                      topic={q.topic}
+                      cognitiveLevel={q.cognitiveLevel}
+                      compact
+                    />
                     <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Nguồn: {entry.examTitle}
                     </span>

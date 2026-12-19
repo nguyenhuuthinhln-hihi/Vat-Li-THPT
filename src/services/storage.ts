@@ -69,6 +69,7 @@ export function createDefaultStorageData(): AppStorageData {
     currentUserId: null,
     accounts: createDefaultAccounts(),
     customExams: [],
+    questionBank: [],
     examClassAssignments: {},
     examSecurityOverrides: {},
     examContestOverrides: {},
@@ -147,6 +148,7 @@ function cleanupAndNormalizeStorage(raw: unknown): AppStorageData {
     currentUserId,
     accounts: cleanedAccounts,
     customExams: Array.isArray(obj.customExams) ? (obj.customExams as Exam[]) : [],
+    questionBank: Array.isArray(obj.questionBank) ? (obj.questionBank as Question[]) : [],
     examClassAssignments:
       obj.examClassAssignments && typeof obj.examClassAssignments === 'object'
         ? (obj.examClassAssignments as Record<string, string[]>)
@@ -228,6 +230,7 @@ export const storageService = {
     return {
       accounts: data.accounts.filter((a) => !isLegacyMockAccount(a)),
       customExams: data.customExams,
+      questionBank: data.questionBank,
       examClassAssignments: data.examClassAssignments,
       examSecurityOverrides: data.examSecurityOverrides,
       examContestOverrides: data.examContestOverrides,
@@ -253,6 +256,7 @@ export const storageService = {
       ...data,
       accounts,
       customExams: Array.isArray(shared.customExams) ? shared.customExams : data.customExams,
+      questionBank: Array.isArray(shared.questionBank) ? shared.questionBank : data.questionBank,
       examClassAssignments:
         shared.examClassAssignments && typeof shared.examClassAssignments === 'object'
           ? shared.examClassAssignments
@@ -611,6 +615,40 @@ export const storageService = {
       [stamped.id]: stamped.assignedClasses ?? [],
     };
     const next: AppStorageData = { ...data, customExams, examClassAssignments };
+    this.save(next);
+    return next;
+  },
+
+  saveBankQuestions(data: AppStorageData, incoming: Question[]): AppStorageData {
+    if (incoming.length === 0) return data;
+    const byId = new Map<string, Question>();
+    data.questionBank.forEach((q) => byId.set(q.id, q));
+    const existingPrompts = new Set(
+      data.questionBank.map((q) => q.prompt.trim().toLowerCase().replace(/\s+/g, ' ')),
+    );
+
+    const addedOrUpdated = [...data.questionBank];
+    for (const q of incoming) {
+      const normalizedPrompt = q.prompt.trim().toLowerCase().replace(/\s+/g, ' ');
+      if (byId.has(q.id)) {
+        const idx = addedOrUpdated.findIndex((item) => item.id === q.id);
+        if (idx >= 0) addedOrUpdated[idx] = q;
+      } else if (normalizedPrompt && !existingPrompts.has(normalizedPrompt)) {
+        existingPrompts.add(normalizedPrompt);
+        addedOrUpdated.unshift(q);
+      }
+    }
+
+    const next: AppStorageData = { ...data, questionBank: addedOrUpdated };
+    this.save(next);
+    return next;
+  },
+
+  deleteBankQuestion(data: AppStorageData, questionId: string): AppStorageData {
+    const next: AppStorageData = {
+      ...data,
+      questionBank: data.questionBank.filter((q) => q.id !== questionId),
+    };
     this.save(next);
     return next;
   },

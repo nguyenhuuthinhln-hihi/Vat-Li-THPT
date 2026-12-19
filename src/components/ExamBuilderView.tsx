@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   CheckCircle2,
   Copy,
+  Database,
   Download,
   FileCode2,
   FileText,
+  Grid2x2,
   KeyRound,
   Link2,
   Loader2,
@@ -24,6 +26,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import type {
+  CognitiveLevel,
   Exam,
   ExamContestConfig,
   ExamReleaseMode,
@@ -42,6 +45,13 @@ import {
   generateRoomCode,
 } from '../utils/contest';
 import { DEFAULT_EXAM_SECURITY } from '../utils/examRandomizer';
+import {
+  buildUnifiedQuestionBank,
+  COGNITIVE_LEVELS,
+  getTopicsByGrade,
+  PHYSICS_TOPICS,
+} from '../utils/physicsTaxonomy';
+import { BUILTIN_QUESTION_BANK } from '../data/questionBank';
 import { geminiAiService } from '../services/geminiAi';
 import {
   parseExamJsonFile,
@@ -50,29 +60,30 @@ import {
   SAMPLE_SMART_TEXT,
 } from '../utils/examParser';
 import { MathText } from './MathText';
+import {
+  insertPhysicsSnippetIntoText,
+  PhysicsMathToolbar,
+  type PhysicsSymbolItem,
+} from './PhysicsMathToolbar';
+import { MatrixGeneratorPanel } from './MatrixGeneratorPanel';
+import { QuestionBankPanel } from './QuestionBankPanel';
+import { QuestionTagsBadge } from './QuestionTagsBadge';
 
 interface ExamBuilderViewProps {
   editingExam: Exam | null;
+  allExams: Exam[];
+  teacherQuestionBank: Question[];
   availableClasses: string[];
   geminiConfig: GeminiConfig;
   onOpenAiSettings: () => void;
   onSaveExam: (exam: Exam) => void;
   onSaveAndStart: (exam: Exam) => void;
   onClearEditing: () => void;
+  onSaveQuestionsToBank: (questions: Question[]) => void;
+  onDeleteBankQuestion: (questionId: string) => void;
 }
 
-type BuilderTab = 'smart' | 'upload' | 'manual' | 'ai';
-
-const LATEX_SNIPPETS = [
-  { label: 'Phân số', code: '$\\frac{a}{b}$' },
-  { label: 'Căn bậc 2', code: '$\\sqrt{x}$' },
-  { label: 'Số mũ', code: '$\\times 10^{3}$' },
-  { label: 'Delta', code: '$\\Delta$' },
-  { label: 'Omega', code: '$\\omega$' },
-  { label: 'Pi', code: '$\\pi$' },
-  { label: 'Độ C', code: '$^\\circ\\text{C}$' },
-  { label: 'Ohm', code: '$\\Omega$' },
-];
+type BuilderTab = 'matrix' | 'bank' | 'manual' | 'smart' | 'upload' | 'ai';
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -86,14 +97,18 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain;
 
 export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   editingExam,
+  allExams,
+  teacherQuestionBank,
   availableClasses,
   geminiConfig,
   onOpenAiSettings,
   onSaveExam,
   onSaveAndStart,
   onClearEditing,
+  onSaveQuestionsToBank,
+  onDeleteBankQuestion,
 }) => {
-  const [activeTab, setActiveTab] = useState<BuilderTab>('smart');
+  const [activeTab, setActiveTab] = useState<BuilderTab>('matrix');
   const [title, setTitle] = useState('Đề kiểm tra Vật lí tự tạo');
   const [description, setDescription] = useState('');
   const [grade, setGrade] = useState<Grade | 'all'>(12);
@@ -112,13 +127,20 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   // Smart parser state
   const [smartText, setSmartText] = useState('');
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
+  const [smartDefaultTopic, setSmartDefaultTopic] = useState<string>('');
+  const [smartDefaultLevel, setSmartDefaultLevel] = useState<CognitiveLevel>('thong-hieu');
+  const smartTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Upload state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadError, setUploadError] = useState('');
 
-  // Manual form state
+  // Manual form state + Matrix metadata tags + Cursor-aware Physics Symbol insertion
   const [qType, setQType] = useState<QuestionType>('single_choice');
+  const [mGrade, setMGrade] = useState<Grade>(12);
+  const [mTopic, setMTopic] = useState<string>('Vật lí nhiệt');
+  const [mCognitiveLevel, setMCognitiveLevel] = useState<CognitiveLevel>('thong-hieu');
+  const [mAlsoSaveToBank, setMAlsoSaveToBank] = useState<boolean>(true);
   const [mPrompt, setMPrompt] = useState('');
   const [mOptions, setMOptions] = useState<[string, string, string, string]>(['', '', '', '']);
   const [mCorrectIdx, setMCorrectIdx] = useState(0);
@@ -137,6 +159,94 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   const [mEssayPoints, setMEssayPoints] = useState('2');
   const [mEssaySample, setMEssaySample] = useState('');
   const [mExplanation, setMExplanation] = useState('');
+
+  type ManualFieldKey =
+    | 'prompt'
+    | 'explanation'
+    | 'essaySample'
+    | 'opt-0'
+    | 'opt-1'
+    | 'opt-2'
+    | 'opt-3'
+    | 'tf-0'
+    | 'tf-1'
+    | 'tf-2'
+    | 'tf-3';
+  const activeManualFieldRef = useRef<ManualFieldKey>('prompt');
+  const manualFieldElRefs = useRef<
+    Partial<Record<ManualFieldKey, HTMLTextAreaElement | HTMLInputElement | null>>
+  >({});
+
+  const unifiedBankPool = useMemo(
+    () => buildUnifiedQuestionBank(BUILTIN_QUESTION_BANK, teacherQuestionBank, allExams),
+    [teacherQuestionBank, allExams],
+  );
+
+  const insertSymbolIntoSmartText = (item: PhysicsSymbolItem) => {
+    const el = smartTextareaRef.current;
+    const { nextValue, nextCursorPos } = insertPhysicsSnippetIntoText(
+      smartText,
+      item,
+      el?.selectionStart,
+      el?.selectionEnd,
+    );
+    setSmartText(nextValue);
+    requestAnimationFrame(() => {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
+  };
+
+  const insertSymbolIntoManualField = (item: PhysicsSymbolItem) => {
+    const field = activeManualFieldRef.current || 'prompt';
+    const el = manualFieldElRefs.current[field];
+    const start = el?.selectionStart;
+    const end = el?.selectionEnd;
+
+    const applyUpdate = (currentVal: string, setter: (v: string) => void) => {
+      const { nextValue, nextCursorPos } = insertPhysicsSnippetIntoText(
+        currentVal,
+        item,
+        start,
+        end,
+      );
+      setter(nextValue);
+      requestAnimationFrame(() => {
+        if (el) {
+          el.focus();
+          el.setSelectionRange(nextCursorPos, nextCursorPos);
+        }
+      });
+    };
+
+    if (field === 'prompt') {
+      applyUpdate(mPrompt, setMPrompt);
+    } else if (field === 'explanation') {
+      applyUpdate(mExplanation, setMExplanation);
+    } else if (field === 'essaySample') {
+      applyUpdate(mEssaySample, setMEssaySample);
+    } else if (field.startsWith('opt-')) {
+      const idx = Number(field.slice(4));
+      applyUpdate(mOptions[idx] || '', (val) => {
+        setMOptions((prev) => {
+          const next = [...prev] as [string, string, string, string];
+          next[idx] = val;
+          return next;
+        });
+      });
+    } else if (field.startsWith('tf-')) {
+      const idx = Number(field.slice(3));
+      applyUpdate(mTfStatements[idx]?.text || '', (val) => {
+        setMTfStatements((prev) => {
+          const next = [...prev] as typeof mTfStatements;
+          next[idx] = { ...next[idx], text: val };
+          return next;
+        });
+      });
+    }
+  };
 
   // AI Question Generator state
   const [aiTopic, setAiTopic] = useState('Dao động điều hòa và con lắc lò xo');
@@ -232,8 +342,13 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
 
   const liveSmartParse = useMemo(() => {
     if (!smartText.trim()) return { questions: [], warnings: [] };
-    return parseExamText(smartText, grade === 'all' ? undefined : grade);
-  }, [smartText, grade]);
+    return parseExamText(
+      smartText,
+      grade === 'all' ? undefined : grade,
+      smartDefaultTopic || undefined,
+      smartDefaultLevel,
+    );
+  }, [smartText, grade, smartDefaultTopic, smartDefaultLevel]);
 
   const allClassChoices = useMemo(
     () => Array.from(new Set([...availableClasses, ...assignedClasses])).sort(),
@@ -247,7 +362,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   };
 
   const handleApplySmartParse = (mode: 'replace' | 'append') => {
-    const res = parseExamText(smartText, grade === 'all' ? undefined : grade);
+    const res = parseExamText(
+      smartText,
+      grade === 'all' ? undefined : grade,
+      smartDefaultTopic || undefined,
+      smartDefaultLevel,
+    );
     setParseWarnings(res.warnings);
     if (res.questions.length === 0) {
       setStatusMessage({
@@ -315,14 +435,29 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
     }
     const id = `man_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const exp = mExplanation.trim() || 'Chưa có lời giải chi tiết.';
+    const meta = {
+      grade: mGrade,
+      topic: mTopic,
+      cognitiveLevel: mCognitiveLevel,
+    };
+
+    const commitNewQuestion = (q: Question, successMsg: string) => {
+      setQuestions((prev) => [...prev, q]);
+      if (mAlsoSaveToBank) {
+        onSaveQuestionsToBank([q]);
+      }
+      setStatusMessage({
+        type: 'ok',
+        text: mAlsoSaveToBank ? `${successMsg} (Đã lưu vào Ngân hàng câu hỏi)` : successMsg,
+      });
+    };
 
     if (qType === 'single_choice') {
       if (mOptions.some((o) => !o.trim())) {
         setStatusMessage({ type: 'err', text: 'Vui lòng nhập đủ cả 4 phương án A, B, C, D.' });
         return;
       }
-      setQuestions((prev) => [
-        ...prev,
+      commitNewQuestion(
         {
           id,
           type: 'single_choice',
@@ -330,13 +465,13 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           options: [mOptions[0].trim(), mOptions[1].trim(), mOptions[2].trim(), mOptions[3].trim()],
           correctIndex: mCorrectIdx,
           explanation: exp,
-          grade: grade === 'all' ? undefined : grade,
+          ...meta,
         },
-      ]);
+        'Đã thêm câu Trắc nghiệm 4 lựa chọn vào đề.',
+      );
       setMPrompt('');
       setMOptions(['', '', '', '']);
       setMExplanation('');
-      setStatusMessage({ type: 'ok', text: 'Đã thêm câu Trắc nghiệm 4 lựa chọn vào đề.' });
       return;
     }
 
@@ -345,8 +480,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         setStatusMessage({ type: 'err', text: 'Vui lòng nhập đủ cả 4 mệnh đề a, b, c, d.' });
         return;
       }
-      setQuestions((prev) => [
-        ...prev,
+      commitNewQuestion(
         {
           id,
           type: 'true_false',
@@ -358,9 +492,10 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             TrueFalseStatement,
           ],
           explanation: exp,
-          grade: grade === 'all' ? undefined : grade,
+          ...meta,
         },
-      ]);
+        'Đã thêm câu Đúng/Sai 4 ý vào đề.',
+      );
       setMPrompt('');
       setMTfStatements([
         { id: 'a', text: '', isTrue: true },
@@ -369,7 +504,6 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         { id: 'd', text: '', isTrue: false },
       ]);
       setMExplanation('');
-      setStatusMessage({ type: 'ok', text: 'Đã thêm câu Đúng/Sai 4 ý vào đề.' });
       return;
     }
 
@@ -380,8 +514,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         setStatusMessage({ type: 'err', text: 'Đáp số trả lời ngắn phải là một giá trị số hợp lệ.' });
         return;
       }
-      setQuestions((prev) => [
-        ...prev,
+      commitNewQuestion(
         {
           id,
           type: 'short_answer',
@@ -391,14 +524,14 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           toleranceType: mShortTolType,
           unit: mShortUnit.trim() || undefined,
           explanation: exp,
-          grade: grade === 'all' ? undefined : grade,
+          ...meta,
         },
-      ]);
+        'Đã thêm câu Trả lời ngắn vào đề.',
+      );
       setMPrompt('');
       setMShortValue('');
       setMShortUnit('');
       setMExplanation('');
-      setStatusMessage({ type: 'ok', text: 'Đã thêm câu Trả lời ngắn vào đề.' });
       return;
     }
 
@@ -406,8 +539,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
     const parsedPts = Number(mEssayPoints.replace(',', '.').trim());
     const maxPoints = Number.isFinite(parsedPts) && parsedPts > 0 ? parsedPts : 2;
     const sample = mEssaySample.trim() || exp;
-    setQuestions((prev) => [
-      ...prev,
+    commitNewQuestion(
       {
         id,
         type: 'essay',
@@ -415,13 +547,13 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
         maxPoints,
         sampleAnswer: sample,
         explanation: mExplanation.trim() || sample,
-        grade: grade === 'all' ? undefined : grade,
+        ...meta,
       },
-    ]);
+      `Đã thêm câu Tự luận (${maxPoints} điểm) vào đề.`,
+    );
     setMPrompt('');
     setMEssaySample('');
     setMExplanation('');
-    setStatusMessage({ type: 'ok', text: `Đã thêm câu Tự luận (${maxPoints} điểm) vào đề.` });
   };
 
   const buildExamObject = (): Exam | null => {
@@ -871,13 +1003,15 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       </div>
 
       {/* Mode Switcher Tabs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
         {(
           [
-            { id: 'smart', title: '1. Nhập nhanh văn bản', sub: 'Smart Parser 4 dạng', icon: Wand2 },
-            { id: 'upload', title: '2. Tải .txt / .json', sub: 'Có file mẫu chuẩn', icon: Upload },
-            { id: 'manual', title: '3. Tạo thủ công', sub: 'Tự luận & xem LaTeX', icon: Plus },
-            { id: 'ai', title: '4. Tạo câu hỏi bằng AI', sub: 'Gemini AI sinh đề tự động', icon: Sparkles },
+            { id: 'matrix', title: 'Sinh đề Ma trận', sub: 'Chuẩn THPT · NB/TH/VD/VDC', icon: Grid2x2 },
+            { id: 'bank', title: `Ngân hàng (${unifiedBankPool.length})`, sub: 'Lọc lớp · chuyên đề · thẻ', icon: Database },
+            { id: 'manual', title: 'Soạn thủ công', sub: 'Thanh ký hiệu Vật lí + LaTeX', icon: Plus },
+            { id: 'smart', title: 'Nhập nhanh', sub: 'Smart Parser 4 dạng', icon: Wand2 },
+            { id: 'upload', title: 'Tải .txt / .json', sub: 'Có file mẫu chuẩn', icon: Upload },
+            { id: 'ai', title: 'AI theo chủ đề', sub: 'Gemini sinh nhanh', icon: Sparkles },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -887,14 +1021,14 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`p-4 rounded-2xl border text-left flex items-start gap-3 transition-all cursor-pointer ${
+              className={`p-3 rounded-2xl border text-left flex items-start gap-2.5 transition-all cursor-pointer ${
                 active
                   ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-500/15 ring-1 ring-indigo-500/30'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-400'
               }`}
             >
               <div
-                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
                   active
                     ? 'bg-indigo-600 text-white'
                     : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
@@ -902,9 +1036,9 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               >
                 <Icon className="w-4 h-4" />
               </div>
-              <div>
-                <div className="text-sm font-bold text-slate-900 dark:text-white">{tab.title}</div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{tab.sub}</div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{tab.title}</div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">{tab.sub}</div>
               </div>
             </button>
           );
@@ -926,6 +1060,58 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           )}
           <span>{statusMessage.text}</span>
         </div>
+      )}
+
+      {/* TAB 0A: MATRIX EXAM GENERATOR */}
+      {activeTab === 'matrix' && (
+        <MatrixGeneratorPanel
+          questionBankPool={unifiedBankPool}
+          geminiConfig={geminiConfig}
+          onOpenAiSettings={onOpenAiSettings}
+          onApplyQuestions={(incoming, mode, suggestedTitle, suggestedGrade) => {
+            setQuestions((prev) => (mode === 'replace' ? incoming : [...prev, ...incoming]));
+            if (suggestedTitle && !editingExam) {
+              setTitle(suggestedTitle);
+            }
+            if (suggestedGrade) {
+              setGrade(suggestedGrade);
+            }
+            setStatusMessage({
+              type: 'ok',
+              text: `Đã đưa ${incoming.length} câu hỏi chuẩn ma trận vào bộ đề! Kiểm tra danh sách bên dưới rồi bấm "Lưu vào kho đề".`,
+            });
+          }}
+          onSaveToBank={(qs) => {
+            onSaveQuestionsToBank(qs);
+            setStatusMessage({
+              type: 'ok',
+              text: `Đã lưu ${qs.length} câu hỏi vào Ngân hàng câu hỏi chuẩn Ma trận!`,
+            });
+          }}
+        />
+      )}
+
+      {/* TAB 0B: QUESTION BANK BROWSER */}
+      {activeTab === 'bank' && (
+        <QuestionBankPanel
+          bankPool={unifiedBankPool}
+          currentDraftQuestions={questions}
+          onAddQuestionToExam={(q) => {
+            setQuestions((prev) => [...prev, q]);
+            setStatusMessage({ type: 'ok', text: `Đã thêm câu hỏi chuyên đề "${q.topic || 'Vật lí'}" vào bộ đề.` });
+          }}
+          onSaveQuestionToBank={(qs) => {
+            onSaveQuestionsToBank(qs);
+            setStatusMessage({
+              type: 'ok',
+              text: `Đã cập nhật / lưu ${qs.length} câu hỏi vào Ngân hàng câu hỏi!`,
+            });
+          }}
+          onDeleteFromTeacherBank={(qid) => {
+            onDeleteBankQuestion(qid);
+            setStatusMessage({ type: 'ok', text: 'Đã xóa câu hỏi khỏi Ngân hàng giáo viên.' });
+          }}
+        />
       )}
 
       {/* TAB 1: SMART TEXT PARSER */}
@@ -959,13 +1145,51 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               <div>
                 • <strong>Tự luận:</strong> Thêm <code>[Tự luận - 2 điểm]</code> sau <code>Câu 4:</code> kèm <code>Gợi ý chấm:</code>.
               </div>
+              <div>
+                • <strong>Gắn thẻ ma trận (tùy chọn):</strong> Thêm <code>[Vật lí nhiệt | Thông hiểu]</code> hoặc <code>[NB]</code>/<code>[TH]</code>/<code>[VD]</code>/<code>[VDC]</code> ngay sau <code>Câu 1:</code>.
+              </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div>
+                <label className="block font-bold text-slate-500 mb-1">Chuyên đề mặc định khi phân tích</label>
+                <select
+                  value={smartDefaultTopic}
+                  onChange={(e) => setSmartDefaultTopic(e.target.value)}
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-semibold"
+                >
+                  <option value="">Tự nhận diện theo nội dung câu hỏi</option>
+                  {PHYSICS_TOPICS.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      Lớp {t.grade} · {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-500 mb-1">Mức độ nhận thức mặc định</label>
+                <select
+                  value={smartDefaultLevel}
+                  onChange={(e) => setSmartDefaultLevel(e.target.value as CognitiveLevel)}
+                  className="w-full px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-semibold"
+                >
+                  {COGNITIVE_LEVELS.map((lvl) => (
+                    <option key={lvl.id} value={lvl.id}>
+                      {lvl.label} ({lvl.shortLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <PhysicsMathToolbar onInsert={insertSymbolIntoSmartText} compact />
+
             <textarea
+              ref={smartTextareaRef}
               rows={13}
               value={smartText}
               onChange={(e) => setSmartText(e.target.value)}
-              placeholder={`Câu 1: Đơn vị của lực trong hệ SI là gì?\nA. Jun (J)\n*B. Newton (N)\nC. Watt (W)\nD. Pascal (Pa)\nLời giải: Trong hệ SI, lực có đơn vị là Newton (N).`}
+              placeholder={`Câu 1: [Động lực học | Nhận biết] Đơn vị của lực trong hệ SI là gì?\nA. Jun (J)\n*B. Newton (N)\nC. Watt (W)\nD. Pascal (Pa)\nLời giải: Trong hệ SI, lực có đơn vị là Newton (N).`}
               className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono text-xs sm:text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
             />
 
@@ -1019,15 +1243,23 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     key={q.id}
                     className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs space-y-1.5"
                   >
-                    <div className="font-bold text-indigo-600 dark:text-indigo-400">
-                      Câu {idx + 1} ·{' '}
-                      {q.type === 'single_choice'
-                        ? 'Trắc nghiệm 4 chọn'
-                        : q.type === 'true_false'
-                          ? 'Đúng/Sai 4 ý'
-                          : q.type === 'short_answer'
-                            ? 'Trả lời ngắn'
-                            : `Tự luận (${q.maxPoints}đ)`}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                        Câu {idx + 1} ·{' '}
+                        {q.type === 'single_choice'
+                          ? 'Trắc nghiệm 4 chọn'
+                          : q.type === 'true_false'
+                            ? 'Đúng/Sai 4 ý'
+                            : q.type === 'short_answer'
+                              ? 'Trả lời ngắn'
+                              : `Tự luận (${q.maxPoints}đ)`}
+                      </span>
+                      <QuestionTagsBadge
+                        grade={q.grade}
+                        topic={q.topic}
+                        cognitiveLevel={q.cognitiveLevel}
+                        compact
+                      />
                     </div>
                     <div className="text-slate-800 dark:text-slate-100">
                       <MathText text={q.prompt} />
@@ -1159,25 +1391,77 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-slate-500 mr-1">Chèn nhanh LaTeX:</span>
-              {LATEX_SNIPPETS.map((s) => (
-                <button
-                  key={s.label}
-                  type="button"
-                  onClick={() => setMPrompt((prev) => `${prev}${prev ? ' ' : ''}${s.code}`)}
-                  className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-[11px] font-semibold text-slate-700 dark:text-slate-300 cursor-pointer"
+            {/* Question Classification Tags (Grade, Topic, Cognitive Level) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div>
+                <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Khối lớp
+                </label>
+                <select
+                  value={mGrade}
+                  onChange={(e) => {
+                    const g = Number(e.target.value) as Grade;
+                    setMGrade(g);
+                    const first = getTopicsByGrade(g)[0]?.name;
+                    if (first) setMTopic(first);
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-semibold"
                 >
-                  {s.label}
-                </button>
-              ))}
+                  <option value={10}>Vật lí 10</option>
+                  <option value={11}>Vật lí 11</option>
+                  <option value={12}>Vật lí 12</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Chuyên đề Vật lí
+                </label>
+                <select
+                  value={mTopic}
+                  onChange={(e) => setMTopic(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-semibold"
+                >
+                  {getTopicsByGrade(mGrade).map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Mức độ nhận thức
+                </label>
+                <select
+                  value={mCognitiveLevel}
+                  onChange={(e) => setMCognitiveLevel(e.target.value as CognitiveLevel)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-semibold"
+                >
+                  {COGNITIVE_LEVELS.map((lvl) => (
+                    <option key={lvl.id} value={lvl.id}>
+                      {lvl.label} ({lvl.shortLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
+
+            <PhysicsMathToolbar
+              onInsert={insertSymbolIntoManualField}
+              label="Chèn nhanh ký hiệu Vật lí (vào ô đang gõ):"
+            />
 
             <div>
               <label className="block text-xs font-bold text-slate-600 dark:text-slate-400 mb-1">
-                Nội dung câu hỏi (dùng $...$ cho công thức Toán – Vật lí) *
+                Nội dung câu hỏi (dùng $...$ cho công thức inline, $$...$$ cho công thức khối) *
               </label>
               <textarea
+                ref={(el) => {
+                  manualFieldElRefs.current.prompt = el;
+                }}
+                onFocus={() => {
+                  activeManualFieldRef.current = 'prompt';
+                }}
                 rows={3}
                 value={mPrompt}
                 onChange={(e) => setMPrompt(e.target.value)}
@@ -1205,6 +1489,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                       {letter}
                     </button>
                     <input
+                      ref={(el) => {
+                        manualFieldElRefs.current[`opt-${idx}` as ManualFieldKey] = el;
+                      }}
+                      onFocus={() => {
+                        activeManualFieldRef.current = `opt-${idx}` as ManualFieldKey;
+                      }}
                       type="text"
                       value={mOptions[idx]}
                       onChange={(e) => {
@@ -1231,6 +1521,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                       {stmt.id})
                     </span>
                     <input
+                      ref={(el) => {
+                        manualFieldElRefs.current[`tf-${idx}` as ManualFieldKey] = el;
+                      }}
+                      onFocus={() => {
+                        activeManualFieldRef.current = `tf-${idx}` as ManualFieldKey;
+                      }}
                       type="text"
                       value={stmt.text}
                       onChange={(e) => {
@@ -1331,6 +1627,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     Đáp án mẫu / Biểu điểm gợi ý cho Giáo viên
                   </label>
                   <textarea
+                    ref={(el) => {
+                      manualFieldElRefs.current.essaySample = el;
+                    }}
+                    onFocus={() => {
+                      activeManualFieldRef.current = 'essaySample';
+                    }}
                     rows={3}
                     value={mEssaySample}
                     onChange={(e) => setMEssaySample(e.target.value)}
@@ -1346,6 +1648,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 Lời giải chi tiết (hỗ trợ LaTeX)
               </label>
               <textarea
+                ref={(el) => {
+                  manualFieldElRefs.current.explanation = el;
+                }}
+                onFocus={() => {
+                  activeManualFieldRef.current = 'explanation';
+                }}
                 rows={2}
                 value={mExplanation}
                 onChange={(e) => setMExplanation(e.target.value)}
@@ -1354,14 +1662,26 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               />
             </div>
 
-            <button
-              type="button"
-              onClick={handleAddManualQuestion}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Thêm câu hỏi vào đề
-            </button>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={mAlsoSaveToBank}
+                  onChange={(e) => setMAlsoSaveToBank(e.target.checked)}
+                  className="rounded text-indigo-600"
+                />
+                Đồng thời lưu câu này vào Ngân hàng câu hỏi
+              </label>
+
+              <button
+                type="button"
+                onClick={handleAddManualQuestion}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Thêm câu hỏi vào đề
+              </button>
+            </div>
           </div>
 
           {/* Live KaTeX Preview Box */}
@@ -1627,16 +1947,24 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                     className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-xs space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-indigo-600 dark:text-indigo-400">
-                        Câu {idx + 1} ·{' '}
-                        {q.type === 'single_choice'
-                          ? 'Trắc nghiệm 4 chọn'
-                          : q.type === 'true_false'
-                            ? 'Đúng/Sai 4 ý'
-                            : q.type === 'short_answer'
-                              ? 'Trả lời ngắn'
-                              : `Tự luận (${q.maxPoints}đ)`}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                          Câu {idx + 1} ·{' '}
+                          {q.type === 'single_choice'
+                            ? 'Trắc nghiệm 4 chọn'
+                            : q.type === 'true_false'
+                              ? 'Đúng/Sai 4 ý'
+                              : q.type === 'short_answer'
+                                ? 'Trả lời ngắn'
+                                : `Tự luận (${q.maxPoints}đ)`}
+                        </span>
+                        <QuestionTagsBadge
+                          grade={q.grade}
+                          topic={q.topic}
+                          cognitiveLevel={q.cognitiveLevel}
+                          compact
+                        />
+                      </div>
                       <button
                         type="button"
                         onClick={() =>
@@ -1734,7 +2062,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                 className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 flex items-start justify-between gap-3"
               >
                 <div className="min-w-0 flex-1 space-y-1 text-sm">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="px-2 py-0.5 rounded-md bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold">
                       Câu {idx + 1}
                     </span>
@@ -1747,6 +2075,12 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                             ? 'Trả lời ngắn'
                             : `Tự luận (${q.maxPoints}đ)`}
                     </span>
+                    <QuestionTagsBadge
+                      grade={q.grade}
+                      topic={q.topic}
+                      cognitiveLevel={q.cognitiveLevel}
+                      compact
+                    />
                   </div>
                   <div className="text-slate-900 dark:text-slate-100">
                     <MathText text={q.prompt} />

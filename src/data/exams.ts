@@ -1,6 +1,60 @@
-import type { Exam } from '../types';
+import type { CognitiveLevel, Exam } from '../types';
+import { normalizePhysicsTopic } from '../utils/physicsTaxonomy';
 
-export const SAMPLE_EXAMS: Exam[] = [
+const SAMPLE_COGNITIVE_LEVELS: Record<string, CognitiveLevel> = {
+  // Đề 10
+  'e10-q1': 'thong-hieu',
+  'e10-q2': 'thong-hieu',
+  'e10-q3': 'thong-hieu',
+  'e10-q4': 'nhan-biet',
+  'e10-q5': 'thong-hieu',
+  'e10-q6': 'thong-hieu',
+  'e10-q7': 'nhan-biet',
+  'e10-q8': 'thong-hieu',
+  'e10-q9': 'van-dung',
+  'e10-q10': 'van-dung',
+  'e10-q11': 'van-dung',
+  'e10-q12': 'van-dung-cao',
+  // Đề 11
+  'e11-q1': 'nhan-biet',
+  'e11-q2': 'thong-hieu',
+  'e11-q3': 'nhan-biet',
+  'e11-q4': 'nhan-biet',
+  'e11-q5': 'nhan-biet',
+  'e11-q6': 'thong-hieu',
+  'e11-q7': 'thong-hieu',
+  'e11-q8': 'thong-hieu',
+  'e11-q9': 'van-dung',
+  'e11-q10': 'van-dung',
+  'e11-q11': 'van-dung',
+  'e11-q12': 'van-dung',
+  // Đề 12 minh họa
+  'e12-q1': 'nhan-biet',
+  'e12-q2': 'thong-hieu',
+  'e12-q3': 'nhan-biet',
+  'e12-q4': 'thong-hieu',
+  'e12-q5': 'nhan-biet',
+  'e12-q6': 'thong-hieu',
+  'e12-q7': 'nhan-biet',
+  'e12-q8': 'thong-hieu',
+  'e12-q9': 'van-dung',
+  'e12-q10': 'van-dung',
+  'e12-q11': 'van-dung',
+  'e12-q12': 'van-dung-cao',
+  'e12-q13': 'thong-hieu',
+  'e12-q14': 'van-dung',
+  // Đề 12 giữa kì tự luận
+  'e12tl-q1': 'nhan-biet',
+  'e12tl-q2': 'nhan-biet',
+  'e12tl-q3': 'nhan-biet',
+  'e12tl-q4': 'nhan-biet',
+  'e12tl-q5': 'thong-hieu',
+  'e12tl-q6': 'van-dung',
+  'e12tl-q7': 'van-dung',
+  'e12tl-q8': 'van-dung',
+};
+
+const RAW_SAMPLE_EXAMS: Exam[] = [
   // ===================== ĐỀ 1: LỚP 10 =====================
   {
     id: 'exam-10-tong-hop',
@@ -657,3 +711,12 @@ export const SAMPLE_EXAMS: Exam[] = [
     ],
   },
 ];
+
+export const SAMPLE_EXAMS: Exam[] = RAW_SAMPLE_EXAMS.map((exam) => ({
+  ...exam,
+  questions: exam.questions.map((q) => ({
+    ...q,
+    topic: normalizePhysicsTopic(q.topic, q.grade, q.prompt),
+    cognitiveLevel: q.cognitiveLevel ?? SAMPLE_COGNITIVE_LEVELS[q.id] ?? 'thong-hieu',
+  })),
+}));

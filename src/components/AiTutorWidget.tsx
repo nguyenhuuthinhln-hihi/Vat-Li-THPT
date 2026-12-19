@@ -6,6 +6,7 @@ import {
   Loader2,
   Send,
   Settings,
+  Sigma,
   Sparkles,
   Trash2,
   X,
@@ -13,6 +14,11 @@ import {
 import type { AiChatMessage, AiExplainRequest, GeminiConfig, UserAccount } from '../types';
 import { geminiAiService } from '../services/geminiAi';
 import { MathText } from './MathText';
+import {
+  insertPhysicsSnippetIntoText,
+  PhysicsMathToolbar,
+  type PhysicsSymbolItem,
+} from './PhysicsMathToolbar';
 
 interface AiTutorWidgetProps {
   currentUser: UserAccount;
@@ -39,9 +45,28 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [input, setInput] = useState('');
+  const [showSymbolBar, setShowSymbolBar] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleInsertChatSymbol = (item: PhysicsSymbolItem) => {
+    const el = chatInputRef.current;
+    const { nextValue, nextCursorPos } = insertPhysicsSnippetIntoText(
+      input,
+      item,
+      el?.selectionStart,
+      el?.selectionEnd,
+    );
+    setInput(nextValue);
+    requestAnimationFrame(() => {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
+  };
 
   const hasApiKey = Boolean(geminiConfig.apiKey.trim());
   const roleLabel =
@@ -293,6 +318,18 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
             <div ref={scrollEndRef} />
           </div>
 
+          {/* Quick Physics Symbol Bar for Chat */}
+          {showSymbolBar && (
+            <div className="px-3 pt-2 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0">
+              <PhysicsMathToolbar
+                onInsert={handleInsertChatSymbol}
+                disabled={loading}
+                compact
+                label="Ký hiệu:"
+              />
+            </div>
+          )}
+
           {/* Input Bar */}
           <form
             onSubmit={(e) => {
@@ -301,12 +338,26 @@ export const AiTutorWidget: React.FC<AiTutorWidgetProps> = ({
             }}
             className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2 shrink-0"
           >
+            <button
+              type="button"
+              onClick={() => setShowSymbolBar((prev) => !prev)}
+              title="Bật/tắt thanh chèn nhanh ký hiệu Vật lí (KaTeX)"
+              className={`p-2.5 rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                showSymbolBar
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:border-indigo-400'
+              }`}
+              aria-label="Chèn ký hiệu Vật lí"
+            >
+              <Sigma className="w-4 h-4" />
+            </button>
             <input
+              ref={chatInputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={loading}
-              placeholder="Hỏi bài tập hoặc công thức Vật lí..."
+              placeholder={'Hỏi bài tập hoặc công thức ($\\vec{F}=m\\vec{a}$)...'}
               className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
             />
             <button

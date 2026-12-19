@@ -1,6 +1,7 @@
 import type {
   AiChatMessage,
   AiExplainRequest,
+  CognitiveLevel,
   EssayQuestion,
   EssayRubricBreakdown,
   Exam,
@@ -12,6 +13,12 @@ import type {
   QuestionType,
   TrueFalseStatement,
 } from '../types';
+import {
+  COGNITIVE_LEVEL_MAP,
+  normalizePhysicsTopic,
+  parseCognitiveLevelText,
+  type MatrixSlotRequest,
+} from '../utils/physicsTaxonomy';
 
 const GEMINI_CONFIG_KEY = 'vatli_thpt_gemini_config_v1';
 const GEMINI_CONFIG_SCHEMA_VERSION = 2;
@@ -515,6 +522,9 @@ Các dạng câu hỏi được phép sử dụng (phân bổ hợp lý theo dan
 YÊU CẦU KỸ THUẬT BẮT BUỘC:
 - Trả về DUY NHẤT một JSON Object có cấu trúc: { "questions": [ ... ] }
 - Mọi công thức Toán - Vật lí dùng chuẩn KaTeX trong $...$ (nhớ escape dấu gạch chéo ngược \\\\ trong chuỗi JSON).
+- Mỗi câu hỏi PHẢI có thêm 2 trường gắn thẻ ma trận:
+  + "topic": tên chuyên đề chuẩn (ví dụ: "${params.topic}")
+  + "cognitiveLevel": một trong 4 giá trị "nhan-biet" | "thong-hieu" | "van-dung" | "van-dung-cao"
 - Kiểm tra thật kỹ tính chính xác của các phép tính vật lí và đáp án trước khi trả về.
 
 Cấu trúc từng loại câu hỏi trong mảng "questions":
@@ -589,6 +599,15 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
           ? item.explanation.trim()
           : 'Chưa có lời giải chi tiết.';
       const id = `ai_${stamp}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+      const qTopic = normalizePhysicsTopic(
+        typeof item.topic === 'string' ? item.topic : params.topic,
+        params.grade,
+        promptText,
+      );
+      const qLevel: CognitiveLevel =
+        parseCognitiveLevelText(
+          typeof item.cognitiveLevel === 'string' ? item.cognitiveLevel : params.difficulty,
+        ) ?? 'thong-hieu';
 
       if (item.type === 'single_choice' && Array.isArray(item.options) && item.options.length >= 4) {
         const opts = item.options.slice(0, 4).map((o) => String(o)) as [
@@ -611,7 +630,8 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
           correctIndex: ci,
           explanation,
           grade: params.grade,
-          topic: params.topic,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
         });
       } else if (
         item.type === 'true_false' &&
@@ -640,7 +660,8 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
           statements,
           explanation,
           grade: params.grade,
-          topic: params.topic,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
         });
       } else if (item.type === 'short_answer' && typeof item.correctValue === 'number') {
         sanitized.push({
@@ -654,7 +675,8 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
             typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim() : undefined,
           explanation,
           grade: params.grade,
-          topic: params.topic,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
         });
       } else if (item.type === 'essay') {
         const maxPts =
@@ -671,13 +693,205 @@ Cấu trúc từng loại câu hỏi trong mảng "questions":
           sampleAnswer: sample,
           explanation,
           grade: params.grade,
-          topic: params.topic,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
         });
       }
     });
 
     if (sanitized.length === 0) {
       throw new Error('AI không tạo được câu hỏi hợp lệ. Hãy thử lại với mô tả chủ đề rõ hơn.');
+    }
+
+    return {
+      questions: sanitized,
+      modelUsed: apiRes.modelUsed,
+      fallbackFrom: apiRes.fallbackFrom,
+    };
+  },
+
+  /**
+   * Sinh đề thi Vật lí THPT tự động theo bảng Ma trận (Chuyên đề × Mức độ nhận thức × Dạng câu hỏi)
+   */
+  async generateMatrixExam(
+    config: GeminiConfig,
+    slots: MatrixSlotRequest[],
+  ): Promise<{ questions: Question[]; modelUsed: string; fallbackFrom?: string }> {
+    const safeSlots = slots.filter((s) => s.count > 0);
+    const totalCount = safeSlots.reduce((sum, s) => sum + s.count, 0);
+    if (totalCount === 0) {
+      throw new Error('Ma trận chưa có câu hỏi nào để sinh.');
+    }
+
+    const typeLabels: Record<QuestionType, string> = {
+      single_choice: 'single_choice (Trắc nghiệm 4 lựa chọn)',
+      true_false: 'true_false (Đúng/Sai 4 ý a,b,c,d)',
+      short_answer: 'short_answer (Trả lời ngắn có đáp số & sai số)',
+      essay: 'essay (Tự luận có biểu điểm)',
+    };
+
+    const matrixLines = safeSlots
+      .map(
+        (s, idx) =>
+          `${idx + 1}. ${s.count} câu | Lớp ${s.grade} | Chuyên đề: "${s.topic}" | Mức độ: "${s.cognitiveLevel}" (${COGNITIVE_LEVEL_MAP[s.cognitiveLevel].label}) | Dạng: ${typeLabels[s.type]}`,
+      )
+      .join('\n');
+
+    const prompt = `Bạn là chuyên gia ra đề thi Tốt nghiệp THPT môn Vật lí theo chương trình GDPT 2018 (Việt Nam).
+Hãy biên soạn chính xác ${totalCount} câu hỏi Vật lí mới hoàn toàn theo BẢNG MA TRẬN sau đây:
+${matrixLines}
+
+YÊU CẦU KỸ THUẬT BẮT BUỘC:
+- Trả về DUY NHẤT một JSON Object có cấu trúc: { "questions": [ ... ] }
+- Số lượng, chuyên đề ("topic"), khối lớp ("grade": 10|11|12), mức độ ("cognitiveLevel": "nhan-biet"|"thong-hieu"|"van-dung"|"van-dung-cao") và dạng câu ("type") phải KHỚP ĐÚNG bảng ma trận trên.
+- Mọi công thức Toán - Vật lí viết bằng LaTeX chuẩn KaTeX đặt trong $...$ (nhớ escape \\\\ trong JSON).
+- Các phép tính số học, đổi đơn vị SI và đáp án phải CHÍNH XÁC TUYỆT ĐỐI.
+
+Cấu trúc từng dạng trong mảng "questions":
+- "single_choice": { "type": "single_choice", "grade": 12, "topic": "...", "cognitiveLevel": "nhan-biet", "prompt": "...", "options": ["...", "...", "...", "..."], "correctIndex": 0, "explanation": "..." }
+- "true_false": { "type": "true_false", "grade": 12, "topic": "...", "cognitiveLevel": "thong-hieu", "prompt": "...", "statements": [{"id":"a","text":"...","isTrue":true},{"id":"b","text":"...","isTrue":false},{"id":"c","text":"...","isTrue":true},{"id":"d","text":"...","isTrue":false}], "explanation": "..." }
+- "short_answer": { "type": "short_answer", "grade": 12, "topic": "...", "cognitiveLevel": "van-dung", "prompt": "...", "correctValue": 2.5, "tolerance": 0.05, "unit": "m/s", "explanation": "..." }
+- "essay": { "type": "essay", "grade": 12, "topic": "...", "cognitiveLevel": "van-dung-cao", "prompt": "...", "maxPoints": 2, "sampleAnswer": "...", "explanation": "..." }`;
+
+    const apiRes = await callGeminiApiWithFallback({
+      config,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      responseMimeType: 'application/json',
+      temperature: 0.4,
+    });
+
+    let parsed: { questions?: unknown[] } | unknown[];
+    try {
+      parsed = JSON.parse(extractJsonString(apiRes.text));
+    } catch {
+      throw new Error('Gemini AI trả về JSON chưa hợp lệ khi sinh đề theo ma trận. Hãy thử bấm sinh lại.');
+    }
+
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.questions)
+        ? parsed.questions
+        : [];
+
+    const sanitized: Question[] = [];
+    const stamp = Date.now();
+    const fallbackSlot = safeSlots[0];
+
+    list.forEach((rawItem, idx) => {
+      if (!rawItem || typeof rawItem !== 'object') return;
+      const item = rawItem as Record<string, unknown>;
+      const promptText = typeof item.prompt === 'string' ? item.prompt.trim() : '';
+      if (!promptText) return;
+      const explanation =
+        typeof item.explanation === 'string' && item.explanation.trim()
+          ? item.explanation.trim()
+          : 'Chưa có lời giải chi tiết.';
+      const rawGrade = Number(item.grade);
+      const qGrade: Grade =
+        rawGrade === 10 || rawGrade === 11 || rawGrade === 12
+          ? rawGrade
+          : (fallbackSlot?.grade ?? 12);
+      const qTopic = normalizePhysicsTopic(
+        typeof item.topic === 'string' ? item.topic : fallbackSlot?.topic,
+        qGrade,
+        promptText,
+      );
+      const qLevel: CognitiveLevel =
+        parseCognitiveLevelText(typeof item.cognitiveLevel === 'string' ? item.cognitiveLevel : '') ??
+        fallbackSlot?.cognitiveLevel ??
+        'thong-hieu';
+      const id = `aimtx_${stamp}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+
+      if (item.type === 'single_choice' && Array.isArray(item.options) && item.options.length >= 4) {
+        const opts = item.options.slice(0, 4).map((o) => String(o)) as [
+          string,
+          string,
+          string,
+          string,
+        ];
+        const ci =
+          typeof item.correctIndex === 'number' && item.correctIndex >= 0 && item.correctIndex <= 3
+            ? Math.floor(item.correctIndex)
+            : 0;
+        sanitized.push({
+          id,
+          type: 'single_choice',
+          prompt: promptText,
+          options: opts,
+          correctIndex: ci,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+        });
+      } else if (
+        item.type === 'true_false' &&
+        Array.isArray(item.statements) &&
+        item.statements.length >= 4
+      ) {
+        const ids: Array<'a' | 'b' | 'c' | 'd'> = ['a', 'b', 'c', 'd'];
+        const rawStatements = item.statements;
+        const statements = ids.map((sid, i) => {
+          const st = rawStatements[i] as Record<string, unknown>;
+          return {
+            id: sid,
+            text: typeof st?.text === 'string' ? st.text.trim() : `Mệnh đề ${sid}`,
+            isTrue: Boolean(st?.isTrue),
+          };
+        }) as [
+          TrueFalseStatement,
+          TrueFalseStatement,
+          TrueFalseStatement,
+          TrueFalseStatement,
+        ];
+        sanitized.push({
+          id,
+          type: 'true_false',
+          prompt: promptText,
+          statements,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+        });
+      } else if (item.type === 'short_answer' && typeof item.correctValue === 'number') {
+        sanitized.push({
+          id,
+          type: 'short_answer',
+          prompt: promptText,
+          correctValue: item.correctValue,
+          tolerance:
+            typeof item.tolerance === 'number' && item.tolerance >= 0 ? item.tolerance : 0.05,
+          unit:
+            typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim() : undefined,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+        });
+      } else if (item.type === 'essay') {
+        const maxPts =
+          typeof item.maxPoints === 'number' && item.maxPoints > 0 ? item.maxPoints : 2;
+        const sample =
+          typeof item.sampleAnswer === 'string' && item.sampleAnswer.trim()
+            ? item.sampleAnswer.trim()
+            : explanation;
+        sanitized.push({
+          id,
+          type: 'essay',
+          prompt: promptText,
+          maxPoints: maxPts,
+          sampleAnswer: sample,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+        });
+      }
+    });
+
+    if (sanitized.length === 0) {
+      throw new Error('Gemini AI chưa trả về được câu hỏi hợp lệ theo ma trận. Hãy thử lại.');
     }
 
     return {

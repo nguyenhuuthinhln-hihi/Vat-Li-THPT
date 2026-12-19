@@ -44,6 +44,12 @@ import {
   isQuestionAnswered,
 } from '../utils/scoring';
 import { MathText } from './MathText';
+import {
+  insertPhysicsSnippetIntoText,
+  PhysicsMathToolbar,
+  type PhysicsSymbolItem,
+} from './PhysicsMathToolbar';
+import { QuestionTagsBadge } from './QuestionTagsBadge';
 
 interface ExamRunnerViewProps {
   exam: Exam;
@@ -580,10 +586,28 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
   // Red warning when under 5 minutes (< 300s)
   const isUnderFiveMinutes = mode === 'exam' && remainingSeconds < 300;
+  const essayTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const currentEssayValue =
     currentQuestion.type === 'essay' && typeof answers[currentQuestion.id] === 'string'
       ? (answers[currentQuestion.id] as string)
       : '';
+
+  const handleInsertEssaySymbol = (item: PhysicsSymbolItem) => {
+    const el = essayTextareaRef.current;
+    const { nextValue, nextCursorPos } = insertPhysicsSnippetIntoText(
+      currentEssayValue,
+      item,
+      el?.selectionStart,
+      el?.selectionEnd,
+    );
+    setAnswer(currentQuestion.id, nextValue);
+    requestAnimationFrame(() => {
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCursorPos, nextCursorPos);
+      }
+    });
+  };
 
   return (
     <div className={`space-y-4 ${mode === 'exam' ? 'select-none' : ''}`}>
@@ -750,13 +774,20 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
         {/* Question Card */}
         <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-xs space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">
                 Câu {currentIndex + 1}/{randomizedEntries.length}
               </span>
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                 {QUESTION_TYPE_LABELS[currentQuestion.type]}
               </span>
+              <QuestionTagsBadge
+                grade={currentQuestion.grade}
+                topic={currentQuestion.topic}
+                cognitiveLevel={currentQuestion.cognitiveLevel}
+                compact
+                hideLevel={mode === 'exam'}
+              />
             </div>
 
             <button
@@ -964,39 +995,19 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-500">Chèn nhanh LaTeX:</span>
-                {[
-                  { label: 'Vectơ F=ma', code: '$\\vec{F} = m\\vec{a}$' },
-                  { label: 'Phân số', code: '$\\frac{a}{b}$' },
-                  { label: 'Căn bậc 2', code: '$\\sqrt{x}$' },
-                  { label: 'Delta', code: '$\\Delta$' },
-                  { label: '10^n', code: '$\\times 10^{3}$' },
-                  { label: '°C', code: '$^\\circ\\text{C}$' },
-                ].map((sn) => (
-                  <button
-                    key={sn.label}
-                    type="button"
-                    disabled={isLocked}
-                    onClick={() =>
-                      setAnswer(
-                        currentQuestion.id,
-                        `${currentEssayValue}${currentEssayValue ? ' ' : ''}${sn.code}`,
-                      )
-                    }
-                    className="px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-[11px] font-semibold text-slate-700 dark:text-slate-300 disabled:opacity-40 cursor-pointer"
-                  >
-                    {sn.label}
-                  </button>
-                ))}
-              </div>
+              <PhysicsMathToolbar
+                onInsert={handleInsertEssaySymbol}
+                disabled={isLocked}
+                label="Chèn nhanh ký hiệu Vật lí:"
+              />
 
               <textarea
+                ref={essayTextareaRef}
                 rows={7}
                 disabled={isLocked}
                 value={currentEssayValue}
                 onChange={(e) => setAnswer(currentQuestion.id, e.target.value)}
-                placeholder="Trình bày tóm tắt đề bài, đổi đơn vị, công thức áp dụng và kết quả cuối cùng..."
+                placeholder="Trình bày tóm tắt đề bài, đổi đơn vị, công thức áp dụng (dùng $...$ hoặc $$...$$) và kết quả cuối cùng..."
                 className="w-full p-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm leading-relaxed select-text focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 disabled:opacity-50"
               />
 

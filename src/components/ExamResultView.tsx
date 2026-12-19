@@ -29,6 +29,7 @@ import type {
 import { isResultLockedForStudent } from '../utils/examRandomizer';
 import { formatDuration, getResultVerdict } from '../utils/scoring';
 import { MathText } from './MathText';
+import { QuestionTagsBadge } from './QuestionTagsBadge';
 import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
 interface ExamResultViewProps {
@@ -548,6 +549,12 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                           ? ` (${res.correctSubCount}/4 ý đúng)`
                           : ''}
                       </span>
+                      <QuestionTagsBadge
+                        grade={q.grade}
+                        topic={q.topic}
+                        cognitiveLevel={q.cognitiveLevel}
+                        compact
+                      />
                     </div>
 
                     <button

@@ -1,4 +1,5 @@
 import type {
+  CognitiveLevel,
   EssayQuestion,
   Exam,
   Grade,
@@ -8,6 +9,10 @@ import type {
   TrueFalseQuestion,
   TrueFalseStatement,
 } from '../types';
+import {
+  normalizePhysicsTopic,
+  parseCognitiveLevelText,
+} from './physicsTaxonomy';
 import { parseVietnameseNumber } from './scoring';
 
 export interface ParseResult {
@@ -26,7 +31,12 @@ function makeId(prefix: string, idx: number): string {
  * 3) Trả lời ngắn (Đáp án: 75 ± 0,1 | °C)
  * 4) Tự luận: Thêm `[Tự luận]` hoặc dòng `Tự luận: 2 điểm` (kèm `Lời giải:` / `Gợi ý chấm:`)
  */
-export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResult {
+export function parseExamText(
+  rawText: string,
+  defaultGrade?: Grade,
+  defaultTopic?: string,
+  defaultCognitiveLevel?: CognitiveLevel,
+): ParseResult {
   const warnings: string[] = [];
   const normalized = rawText.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
@@ -81,10 +91,12 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
 
     const explanation = explanationLines.filter(Boolean).join('\n') || 'Chưa có lời giải chi tiết.';
 
-    // Detect explicit answer line or explicit essay marker
+    // Detect explicit answer line, inline metadata tags or explicit essay marker
     let explicitAnswerLine = '';
     let isExplicitEssay = false;
     let essayPoints = 2;
+    let questionTopic: string | undefined = defaultTopic;
+    let questionLevel: CognitiveLevel | undefined = defaultCognitiveLevel;
     const filteredBody: string[] = [];
 
     for (const line of bodyLines) {
@@ -128,6 +140,26 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
             if (pts !== null && pts > 0) essayPoints = pts;
           }
           line = line.replace(inlineEssay[0], '').trim();
+        }
+        // Check inline level/topic tag: [NB], [TH], [VD], [VDC] hoặc [Vật lí nhiệt | Thông hiểu]
+        const inlineMetaMatches = Array.from(line.matchAll(/\[([^\]]+)\]/g));
+        for (const mm of inlineMetaMatches) {
+          const inner = mm[1].trim();
+          const parts = inner.split('|').map((p) => p.trim()).filter(Boolean);
+          let consumed = false;
+          for (const part of parts) {
+            const parsedLvl = parseCognitiveLevelText(part);
+            if (parsedLvl) {
+              questionLevel = parsedLvl;
+              consumed = true;
+            } else if (part.length >= 3 && !/^tự luận/i.test(part)) {
+              questionTopic = normalizePhysicsTopic(part, defaultGrade);
+              consumed = true;
+            }
+          }
+          if (consumed) {
+            line = line.replace(mm[0], '').trim();
+          }
         }
         if (line) promptLines.push(line);
         continue;
@@ -217,6 +249,8 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
         correctIndex,
         explanation,
         grade: defaultGrade,
+        topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
+        cognitiveLevel: questionLevel ?? 'thong-hieu',
       };
       questions.push(q);
       continue;
@@ -268,6 +302,8 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
         statements: stmts,
         explanation,
         grade: defaultGrade,
+        topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
+        cognitiveLevel: questionLevel ?? 'thong-hieu',
       };
       questions.push(q);
       continue;
@@ -283,6 +319,8 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
         sampleAnswer: explanation,
         explanation,
         grade: defaultGrade,
+        topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
+        cognitiveLevel: questionLevel ?? 'van-dung',
       };
       questions.push(q);
       continue;
@@ -322,6 +360,8 @@ export function parseExamText(rawText: string, defaultGrade?: Grade): ParseResul
           unit,
           explanation,
           grade: defaultGrade,
+          topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
+          cognitiveLevel: questionLevel ?? 'van-dung',
         };
         questions.push(q);
         continue;

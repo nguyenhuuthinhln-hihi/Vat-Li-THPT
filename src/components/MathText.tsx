@@ -6,10 +6,16 @@ interface MathSegment {
   content: string;
 }
 
+/**
+ * Tách chuỗi hỗn hợp Văn bản + Công thức LaTeX:
+ * - Block/Display: $$...$$ hoặc \[...\]
+ * - Inline: $...$ hoặc \(...\)
+ * - Tự bỏ qua \$ đã được escape
+ */
 function tokenizeMath(input: string): MathSegment[] {
   const segments: MathSegment[] = [];
-  // Match $$...$$, \[...\], $...$, \(...\)
-  const regex = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)/g;
+  const regex =
+    /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|(?<!\\)\$([^$\n]+?)(?<!\\)\$|\\\(([\s\S]+?)\\\)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -49,6 +55,49 @@ function renderKatexHtml(latex: string, displayMode: boolean): string {
   }
 }
 
+/**
+ * Render các định dạng văn bản nhẹ (**in đậm**, `mã`) nằm ngoài công thức LaTeX
+ * để câu trả lời Gia sư AI và lời giải chi tiết luôn hiển thị sắc nét.
+ */
+function renderFormattedPlainLine(line: string, keyPrefix: string): React.ReactNode {
+  const unescaped = line.replace(/\\\$/g, '$');
+  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const parts: React.ReactNode[] = [];
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  let partIdx = 0;
+
+  while ((m = tokenRegex.exec(unescaped)) !== null) {
+    if (m.index > lastIdx) {
+      parts.push(unescaped.slice(lastIdx, m.index));
+    }
+    const token = m[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      parts.push(
+        <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-bold">
+          {token.slice(2, -2)}
+        </strong>,
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      parts.push(
+        <code
+          key={`${keyPrefix}-c-${partIdx++}`}
+          className="px-1 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono text-[0.9em]"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    }
+    lastIdx = tokenRegex.lastIndex;
+  }
+
+  if (lastIdx < unescaped.length) {
+    parts.push(unescaped.slice(lastIdx));
+  }
+
+  return parts.length === 0 ? unescaped : parts;
+}
+
 interface MathTextProps {
   text: string;
   className?: string;
@@ -66,7 +115,7 @@ export const MathText: React.FC<MathTextProps> = ({ text, className }) => {
             {lines.map((line, li) => (
               <React.Fragment key={li}>
                 {li > 0 && <br />}
-                {line}
+                {renderFormattedPlainLine(line, `${idx}-${li}`)}
               </React.Fragment>
             ))}
           </React.Fragment>
@@ -77,12 +126,18 @@ export const MathText: React.FC<MathTextProps> = ({ text, className }) => {
         return (
           <span
             key={idx}
-            className="block my-2 overflow-x-auto"
+            className="block my-2 overflow-x-auto text-center"
             dangerouslySetInnerHTML={{ __html: html }}
           />
         );
       }
-      return <span key={idx} dangerouslySetInnerHTML={{ __html: html }} />;
+      return (
+        <span
+          key={idx}
+          className="inline-block align-baseline"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
     });
   }, [text]);
 

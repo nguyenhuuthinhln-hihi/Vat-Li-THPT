@@ -63,6 +63,8 @@ export interface Lesson {
 
 export type QuestionType = 'single_choice' | 'true_false' | 'short_answer' | 'essay';
 
+export type CognitiveLevel = 'nhan-biet' | 'thong-hieu' | 'van-dung' | 'van-dung-cao';
+
 export interface BaseQuestion {
   id: string;
   type: QuestionType;
@@ -70,6 +72,8 @@ export interface BaseQuestion {
   explanation: string;
   grade?: Grade;
   topic?: string;
+  cognitiveLevel?: CognitiveLevel;
+  tags?: string[];
 }
 
 export interface SingleChoiceQuestion extends BaseQuestion {
@@ -286,6 +290,7 @@ export interface UserPersonalData {
 export interface SharedAppData {
   accounts: UserAccount[];
   customExams: Exam[];
+  questionBank?: Question[]; // Ngân hàng câu hỏi chuẩn hóa do giáo viên quản lý
   examClassAssignments: Record<string, string[]>; // examId -> assigned classNames (empty = all)
   examSecurityOverrides?: Record<string, ExamSecurityConfig>; // examId -> security config
   examContestOverrides?: Record<string, ExamContestConfig>; // examId -> contest mode & room code
@@ -299,6 +304,7 @@ export interface AppStorageData {
   currentUserId: string | null;
   accounts: UserAccount[];
   customExams: Exam[];
+  questionBank: Question[];
   examClassAssignments: Record<string, string[]>;
   examSecurityOverrides: Record<string, ExamSecurityConfig>;
   examContestOverrides: Record<string, ExamContestConfig>;
