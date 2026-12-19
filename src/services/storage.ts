@@ -2,6 +2,7 @@ import type {
   AppStorageData,
   Exam,
   ExamAttempt,
+  ExamContestConfig,
   ExamDraft,
   ExamMode,
   ExamSecurityConfig,
@@ -70,6 +71,7 @@ export function createDefaultStorageData(): AppStorageData {
     customExams: [],
     examClassAssignments: {},
     examSecurityOverrides: {},
+    examContestOverrides: {},
     attempts: [],
     personalByUser: {},
   };
@@ -153,6 +155,10 @@ function cleanupAndNormalizeStorage(raw: unknown): AppStorageData {
       obj.examSecurityOverrides && typeof obj.examSecurityOverrides === 'object'
         ? (obj.examSecurityOverrides as Record<string, ExamSecurityConfig>)
         : {},
+    examContestOverrides:
+      obj.examContestOverrides && typeof obj.examContestOverrides === 'object'
+        ? (obj.examContestOverrides as Record<string, ExamContestConfig>)
+        : {},
     attempts: cleanedAttempts,
     personalByUser: cleanedPersonal,
   };
@@ -224,6 +230,7 @@ export const storageService = {
       customExams: data.customExams,
       examClassAssignments: data.examClassAssignments,
       examSecurityOverrides: data.examSecurityOverrides,
+      examContestOverrides: data.examContestOverrides,
       attempts: data.attempts.filter((a) => !isLegacyMockAttempt(a)),
       updatedAt: new Date().toISOString(),
     };
@@ -254,6 +261,10 @@ export const storageService = {
         shared.examSecurityOverrides && typeof shared.examSecurityOverrides === 'object'
           ? shared.examSecurityOverrides
           : data.examSecurityOverrides,
+      examContestOverrides:
+        shared.examContestOverrides && typeof shared.examContestOverrides === 'object'
+          ? shared.examContestOverrides
+          : data.examContestOverrides,
       attempts: incomingAttempts,
       currentUserId: currentUserStillValid ? data.currentUserId : null,
     };
@@ -631,6 +642,23 @@ export const storageService = {
       [examId]: security,
     };
     const next: AppStorageData = { ...data, customExams, examSecurityOverrides };
+    this.save(next);
+    return next;
+  },
+
+  setExamContestConfig(
+    data: AppStorageData,
+    examId: string,
+    contest: ExamContestConfig,
+  ): AppStorageData {
+    const customExams = data.customExams.map((e) =>
+      e.id === examId ? { ...e, contest, updatedAt: new Date().toISOString() } : e,
+    );
+    const examContestOverrides = {
+      ...data.examContestOverrides,
+      [examId]: contest,
+    };
+    const next: AppStorageData = { ...data, customExams, examContestOverrides };
     this.save(next);
     return next;
   },

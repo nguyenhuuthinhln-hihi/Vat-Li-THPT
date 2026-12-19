@@ -12,6 +12,7 @@ import {
   Moon,
   RotateCcw,
   Sun,
+  Trophy,
   Users,
 } from 'lucide-react';
 import type { AppTab, SyncConnectionState, ThemeMode, UserAccount } from '../types';
@@ -40,6 +41,7 @@ const TEACHER_NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
   { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
+  { id: 'leaderboard', label: 'Bảng xếp hạng', shortLabel: 'BXH', icon: Trophy },
   { id: 'builder', label: 'Tạo & Up đề', shortLabel: 'Tạo đề', icon: FilePlus2 },
   { id: 'grading', label: 'Chấm bài', shortLabel: 'Chấm bài', icon: ClipboardCheck },
   { id: 'students', label: 'Học sinh', shortLabel: 'Học sinh', icon: Users },
@@ -50,6 +52,7 @@ const STUDENT_NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
   { id: 'exams', label: 'Bài tập & Đề thi', shortLabel: 'Làm đề', icon: ClipboardList },
+  { id: 'leaderboard', label: 'Bảng xếp hạng', shortLabel: 'BXH', icon: Trophy },
   { id: 'wrongbook', label: 'Sổ câu sai', shortLabel: 'Câu sai', icon: RotateCcw },
 ];
 

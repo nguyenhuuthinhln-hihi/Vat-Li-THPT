@@ -9,6 +9,7 @@ import { ExamResultView } from './components/ExamResultView';
 import { ExamRunnerView } from './components/ExamRunnerView';
 import { GradingView } from './components/GradingView';
 import { KnowledgeView } from './components/KnowledgeView';
+import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
 import { StudentManagerView } from './components/StudentManagerView';
@@ -27,6 +28,7 @@ import type {
   AutoSubmitReason,
   Exam,
   ExamAttempt,
+  ExamContestConfig,
   ExamDraft,
   ExamMode,
   ExamSecurityConfig,
@@ -37,6 +39,7 @@ import type {
   UserRole,
   ViolationEvent,
 } from './types';
+import { getContestPhaseInfo, resolveExamContest } from './utils/contest';
 import { resolveExamSecurity } from './utils/examRandomizer';
 import { applyAiEssayJudging, gradeExam } from './utils/scoring';
 
@@ -44,13 +47,20 @@ const TEACHER_TABS: AppTab[] = [
   'dashboard',
   'knowledge',
   'exams',
+  'leaderboard',
   'builder',
   'grading',
   'students',
   'sync',
 ];
 
-const STUDENT_TABS: AppTab[] = ['dashboard', 'knowledge', 'exams', 'wrongbook'];
+const STUDENT_TABS: AppTab[] = ['dashboard', 'knowledge', 'exams', 'leaderboard', 'wrongbook'];
+
+function parseJoinCodeFromHash(): string | null {
+  if (typeof window === 'undefined') return null;
+  const match = window.location.hash.match(/^#\/?join=([A-Za-z0-9]{4,8})$/i);
+  return match ? match[1].toUpperCase() : null;
+}
 
 function getAllowedTabs(role: UserRole): AppTab[] {
   return role === 'teacher' ? TEACHER_TABS : STUDENT_TABS;
@@ -68,6 +78,10 @@ export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>('dashboard');
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const [leaderboardExamId, setLeaderboardExamId] = useState<string | null>(null);
+  const [pendingJoinRoomCode, setPendingJoinRoomCode] = useState<string | null>(() =>
+    parseJoinCodeFromHash(),
+  );
 
   // Gemini AI Config & Tutor State
   const [geminiConfig, setGeminiConfig] = useState<GeminiConfig>(() =>
@@ -174,16 +188,26 @@ export const App: React.FC = () => {
     };
   }, [connectToFirebase]);
 
-  // Strict RBAC hash sync
+  // Strict RBAC hash sync (giữ nguyên #join=CODE nếu đang vào phòng thi qua link)
   useEffect(() => {
     if (!currentUser) return;
-    const enforced = readTabFromHash(currentUser.role);
-    setActiveTab(enforced);
-    if (window.location.hash !== `#${enforced}`) {
-      window.location.hash = `#${enforced}`;
+    const joinCode = parseJoinCodeFromHash();
+    if (joinCode) {
+      setPendingJoinRoomCode(joinCode);
+    } else {
+      const enforced = readTabFromHash(currentUser.role);
+      setActiveTab(enforced);
+      if (window.location.hash !== `#${enforced}`) {
+        window.location.hash = `#${enforced}`;
+      }
     }
 
     const onHashChange = () => {
+      const jc = parseJoinCodeFromHash();
+      if (jc) {
+        setPendingJoinRoomCode(jc);
+        return;
+      }
       const next = readTabFromHash(currentUser.role);
       setActiveTab(next);
       if (window.location.hash !== `#${next}`) {
@@ -311,6 +335,39 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Tự động mở phòng thi khi học sinh truy cập qua link trực tiếp `#join=ROOMCODE`
+  useEffect(() => {
+    if (!currentUser || !pendingJoinRoomCode) return;
+    const code = pendingJoinRoomCode.trim().toUpperCase();
+    const matched = allExamsCombined.find(
+      (ex) => resolveExamContest(ex, storage.examContestOverrides).roomCode.toUpperCase() === code,
+    );
+    setPendingJoinRoomCode(null);
+    if (!matched) {
+      handleNavigate('exams');
+      return;
+    }
+    const assigned = storage.examClassAssignments[matched.id] ?? matched.assignedClasses ?? [];
+    const allowedClass =
+      currentUser.role === 'teacher' ||
+      assigned.length === 0 ||
+      assigned.some((c) => c.toUpperCase() === currentUser.className.toUpperCase());
+    if (!allowedClass) {
+      handleNavigate('exams');
+      return;
+    }
+    const contestCfg = resolveExamContest(matched, storage.examContestOverrides);
+    const phaseInfo = getContestPhaseInfo(contestCfg);
+    if (currentUser.role !== 'teacher' && !phaseInfo.canEnter) {
+      setLeaderboardExamId(matched.id);
+      handleNavigate('leaderboard');
+      return;
+    }
+    window.location.hash = '#exams';
+    handleStartExam(matched, 'exam');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, pendingJoinRoomCode, allExamsCombined]);
+
   const runAiEssayJudge = useCallback(
     async (exam: Exam, attempt: ExamAttempt) => {
       const hasAnsweredEssay = attempt.results.some(
@@ -429,6 +486,7 @@ export const App: React.FC = () => {
           next.customExams,
           next.examClassAssignments,
           next.examSecurityOverrides,
+          next.examContestOverrides,
         )
         .then((r) => {
           if (r.ok) setLastSyncedAt(new Date().toISOString());
@@ -489,6 +547,20 @@ export const App: React.FC = () => {
       syncExamsOnly(next);
       return next;
     });
+  };
+
+  const handleUpdateExamContest = (examId: string, contest: ExamContestConfig) => {
+    if (currentUser?.role !== 'teacher') return;
+    setStorage((prev) => {
+      const next = storageService.setExamContestConfig(prev, examId, contest);
+      syncExamsOnly(next);
+      return next;
+    });
+  };
+
+  const handleOpenLeaderboard = (examId: string) => {
+    setLeaderboardExamId(examId);
+    handleNavigate('leaderboard');
   };
 
   const handleCreateStudent = (input: {
@@ -593,6 +665,7 @@ export const App: React.FC = () => {
         theme={storage.theme}
         onToggleTheme={handleToggleTheme}
         syncState={syncState}
+        pendingRoomCode={pendingJoinRoomCode}
       />
     );
   }
@@ -634,6 +707,7 @@ export const App: React.FC = () => {
             isAiJudging={isAiJudging}
             aiJudgeError={aiJudgeError}
             onTriggerAiEssayJudge={() => void runAiEssayJudge(lastResult.exam, lastResult.attempt)}
+            onOpenLeaderboard={() => handleOpenLeaderboard(lastResult.exam.id)}
             onRetry={() => handleStartExam(lastResult.exam, lastResult.attempt.mode)}
             onReviewWrong={handlePracticeWrongQuestions}
             onAskAiExplain={(req) => setPendingExplain(req)}
@@ -679,18 +753,33 @@ export const App: React.FC = () => {
                 customExams={storage.customExams}
                 examClassAssignments={storage.examClassAssignments}
                 examSecurityOverrides={storage.examSecurityOverrides}
+                examContestOverrides={storage.examContestOverrides}
                 studentDrafts={studentDrafts}
                 availableClasses={availableClasses}
                 attempts={storage.attempts}
                 onStartExam={handleStartExam}
+                onOpenLeaderboard={handleOpenLeaderboard}
                 onEditCustomExam={handleEditCustomExam}
                 onDeleteCustomExam={handleDeleteCustomExam}
                 onUpdateExamClasses={handleUpdateExamClasses}
                 onUpdateExamSecurity={handleUpdateExamSecurity}
+                onUpdateExamContest={handleUpdateExamContest}
                 onGoToBuilder={() => {
                   setEditingExam(null);
                   handleNavigate('builder');
                 }}
+              />
+            )}
+
+            {activeTab === 'leaderboard' && (
+              <LeaderboardView
+                currentUser={currentUser}
+                allExams={allExamsCombined}
+                examClassAssignments={storage.examClassAssignments}
+                examContestOverrides={storage.examContestOverrides}
+                attempts={storage.attempts}
+                initialExamId={leaderboardExamId}
+                syncState={syncState}
               />
             )}
 

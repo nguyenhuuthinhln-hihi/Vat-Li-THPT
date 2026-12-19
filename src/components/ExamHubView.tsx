@@ -1,29 +1,43 @@
 import React, { useMemo, useState } from 'react';
 import {
   Clock,
+  Copy,
   Download,
   Edit3,
   FilePlus2,
   GraduationCap,
+  KeyRound,
   Layers,
+  Link2,
   Play,
+  RefreshCw,
   ShieldAlert,
   Shuffle,
+  Snowflake,
   Sparkles,
   Timer,
   Trash2,
+  Trophy,
   Users,
 } from 'lucide-react';
 import type {
   Exam,
   ExamAttempt,
+  ExamContestConfig,
   ExamDraft,
   ExamMode,
+  ExamReleaseMode,
   ExamSecurityConfig,
   Grade,
   ResultReleasePolicy,
   UserAccount,
 } from '../types';
+import {
+  buildContestJoinLink,
+  generateRoomCode,
+  getContestPhaseInfo,
+  resolveExamContest,
+} from '../utils/contest';
 import { resolveExamSecurity } from '../utils/examRandomizer';
 
 interface ExamHubViewProps {
@@ -32,14 +46,17 @@ interface ExamHubViewProps {
   customExams: Exam[];
   examClassAssignments: Record<string, string[]>;
   examSecurityOverrides: Record<string, ExamSecurityConfig>;
+  examContestOverrides: Record<string, ExamContestConfig>;
   studentDrafts: ExamDraft[];
   availableClasses: string[];
   attempts: ExamAttempt[];
   onStartExam: (exam: Exam, mode: ExamMode) => void;
+  onOpenLeaderboard: (examId: string) => void;
   onEditCustomExam: (exam: Exam) => void;
   onDeleteCustomExam: (examId: string) => void;
   onUpdateExamClasses: (examId: string, classes: string[]) => void;
   onUpdateExamSecurity: (examId: string, security: ExamSecurityConfig) => void;
+  onUpdateExamContest: (examId: string, contest: ExamContestConfig) => void;
   onGoToBuilder: () => void;
 }
 
@@ -59,14 +76,17 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
   customExams,
   examClassAssignments,
   examSecurityOverrides,
+  examContestOverrides,
   studentDrafts,
   availableClasses,
   attempts,
   onStartExam,
+  onOpenLeaderboard,
   onEditCustomExam,
   onDeleteCustomExam,
   onUpdateExamClasses,
   onUpdateExamSecurity,
+  onUpdateExamContest,
   onGoToBuilder,
 }) => {
   const isTeacher = currentUser.role === 'teacher';
@@ -75,9 +95,14 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
   const [selectedClassesDraft, setSelectedClassesDraft] = useState<string[]>([]);
   const [customClassInput, setCustomClassInput] = useState('');
 
-  // Quick Exam Security modal for Teacher
+  // Quick Join by Room Code
+  const [roomCodeInput, setRoomCodeInput] = useState('');
+  const [hubNotice, setHubNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Quick Exam Security + Contest modal for Teacher
   const [securityModalExamId, setSecurityModalExamId] = useState<string | null>(null);
   const [securityDraft, setSecurityDraft] = useState<ExamSecurityConfig | null>(null);
+  const [contestDraft, setContestDraft] = useState<ExamContestConfig | null>(null);
 
   const draftByExamId = useMemo(() => {
     const map = new Map<string, ExamDraft>();
@@ -156,17 +181,53 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
     new Set([...availableClasses, ...selectedClassesDraft]),
   ).sort();
 
+  const handleJoinByRoomCode = (e: React.FormEvent) => {
+    e.preventDefault();
+    setHubNotice(null);
+    const code = roomCodeInput.trim().toUpperCase();
+    if (code.length < 4) {
+      setHubNotice({ type: 'err', text: 'Vui lòng nhập Mã phòng thi 6 ký tự.' });
+      return;
+    }
+    const matched = allExams.find(
+      (ex) => resolveExamContest(ex, examContestOverrides).roomCode.toUpperCase() === code,
+    );
+    if (!matched) {
+      setHubNotice({
+        type: 'err',
+        text: `Không tìm thấy phòng thi với mã "${code}" (hoặc đề thi chưa được giao cho lớp của bạn).`,
+      });
+      return;
+    }
+    const contestCfg = resolveExamContest(matched, examContestOverrides);
+    const phaseInfo = getContestPhaseInfo(contestCfg);
+    if (!isTeacher && !phaseInfo.canEnter) {
+      setHubNotice({
+        type: 'err',
+        text:
+          phaseInfo.phase === 'upcoming'
+            ? `Phòng thi "${matched.title}" chưa mở (mở lúc ${
+                contestCfg.startTime ? new Date(contestCfg.startTime).toLocaleString('vi-VN') : ''
+              }).`
+            : `Kỳ thi "${matched.title}" đã kết thúc. Bạn có thể bấm xem Bảng xếp hạng.`,
+      });
+      return;
+    }
+    setRoomCodeInput('');
+    onStartExam(matched, 'exam');
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            {isTeacher ? 'Quản lý Đề thi & Giao bài theo lớp' : `Bài tập & Đề thi lớp ${currentUser.className}`}
+            {isTeacher ? 'Quản lý Đề thi, Kỳ thi & Giao lớp' : `Bài tập & Phòng thi lớp ${currentUser.className}`}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
             {isTeacher
-              ? 'Hỗ trợ đủ 4 dạng: Trắc nghiệm, Đúng/Sai, Trả lời ngắn và Tự luận. Bạn có thể giao từng đề cho các lớp cụ thể.'
-              : 'Danh sách bài tập và đề thi thử được Giáo viên giao cho lớp bạn. Chọn Luyện tập hoặc Thi thử bấm giờ.'}
+              ? 'Chuyển đổi giữa Luyện tập tự do và Kỳ thi tập trung (Contest Mode), cấp Mã phòng 6 ký tự và xem Bảng xếp hạng trực tiếp.'
+              : 'Nhập Mã phòng thi từ Giáo viên để vào thi nhanh, hoặc chọn bài tập/kỳ thi được giao bên dưới.'}
           </p>
         </div>
 
@@ -181,6 +242,55 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
           </button>
         )}
       </div>
+
+      {/* Quick Join by 6-char Room Code Bar */}
+      <form
+        onSubmit={handleJoinByRoomCode}
+        className="rounded-2xl border border-indigo-200/80 dark:border-indigo-500/30 bg-gradient-to-r from-indigo-50/80 via-white to-sky-50/70 dark:from-indigo-950/30 dark:via-slate-900 dark:to-slate-900 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+          <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0">
+            <KeyRound className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="font-extrabold text-slate-900 dark:text-white">
+              Tham gia nhanh bằng Mã phòng thi (Room Code)
+            </div>
+            <div className="text-xs text-slate-500">
+              Nhập mã 6 ký tự do Giáo viên cung cấp để vào thẳng phòng thi Contest.
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <input
+            type="text"
+            maxLength={8}
+            value={roomCodeInput}
+            onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
+            placeholder="VD: K8P4Q9"
+            className="w-36 px-3.5 py-2 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-950 font-mono text-sm font-extrabold tracking-widest uppercase text-center"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold cursor-pointer"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            Vào phòng
+          </button>
+        </div>
+      </form>
+
+      {hubNotice && (
+        <div
+          className={`p-3 rounded-xl border text-xs sm:text-sm font-semibold ${
+            hubNotice.type === 'ok'
+              ? 'bg-emerald-50 dark:bg-emerald-500/10 border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-500/10 border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300'
+          }`}
+        >
+          {hubNotice.text}
+        </div>
+      )}
 
       {/* Filter Pills */}
       <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +350,10 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
             const bestScore = bestScoreMap.get(exam.id);
             const assigned = exam.assignedClasses ?? [];
             const sec = resolveExamSecurity(exam, examSecurityOverrides);
+            const contestCfg = resolveExamContest(exam, examContestOverrides);
+            const phaseInfo = getContestPhaseInfo(contestCfg);
             const activeDraft = draftByExamId.get(exam.id);
+            const studentBlockedByContestTime = !isTeacher && !phaseInfo.canEnter;
 
             return (
               <div
@@ -283,12 +396,15 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                           onClick={() => {
                             setSecurityModalExamId(exam.id);
                             setSecurityDraft(sec);
+                            setContestDraft(contestCfg);
                           }}
-                          title="Cài đặt phòng thi & chống gian lận"
+                          title="Cài đặt phòng thi, Contest Mode & chống gian lận"
                           className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                            sec.strictMode
-                              ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100'
-                              : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200'
+                            contestCfg.releaseMode === 'contest'
+                              ? 'text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200'
+                              : sec.strictMode
+                                ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-100'
+                                : 'text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200'
                           }`}
                         >
                           <ShieldAlert className="w-3.5 h-3.5" />
@@ -397,6 +513,70 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                         Xáo đề
                       </span>
                     )}
+                    {contestCfg.releaseMode === 'contest' && (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold ${
+                          phaseInfo.phase === 'frozen'
+                            ? 'bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                            : phaseInfo.phase === 'ended'
+                              ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                              : 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                        }`}
+                      >
+                        {phaseInfo.phase === 'frozen' ? (
+                          <Snowflake className="w-3 h-3" />
+                        ) : (
+                          <Trophy className="w-3 h-3" />
+                        )}
+                        {phaseInfo.label}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Room Code + Copy Link Strip */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-800 text-[11px]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-500 font-semibold">Mã phòng:</span>
+                      <span className="font-mono font-extrabold text-indigo-600 dark:text-indigo-400 tracking-wider">
+                        {contestCfg.roomCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(contestCfg.roomCode);
+                          setHubNotice({
+                            type: 'ok',
+                            text: `Đã sao chép mã phòng thi "${contestCfg.roomCode}"`,
+                          });
+                        }}
+                        title="Sao chép mã phòng"
+                        className="text-slate-400 hover:text-indigo-600 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(buildContestJoinLink(contestCfg.roomCode));
+                          setHubNotice({
+                            type: 'ok',
+                            text: `Đã sao chép link vào thẳng phòng thi "${exam.title}"`,
+                          });
+                        }}
+                        title="Sao chép link vào phòng thi"
+                        className="text-slate-400 hover:text-indigo-600 cursor-pointer"
+                      >
+                        <Link2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenLeaderboard(exam.id)}
+                      className="inline-flex items-center gap-1 font-extrabold text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                    >
+                      <Trophy className="w-3.5 h-3.5" />
+                      Bảng xếp hạng →
+                    </button>
                   </div>
 
                   {activeDraft && (
@@ -409,24 +589,35 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                 <div className="mt-5 pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
+                    disabled={contestCfg.releaseMode === 'contest' && !isTeacher}
                     onClick={() => onStartExam(exam, 'practice')}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                    title={
+                      contestCfg.releaseMode === 'contest' && !isTeacher
+                        ? 'Kỳ thi tập trung không mở chế độ xem đáp án từng câu'
+                        : 'Làm thử và xem lời giải từng câu'
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Sparkles className="w-4 h-4" />
                     Luyện tập
                   </button>
                   <button
                     type="button"
+                    disabled={studentBlockedByContestTime}
                     onClick={() => onStartExam(exam, 'exam')}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Timer className="w-4 h-4" />
-                    {activeDraft?.mode === 'exam'
-                      ? 'Tiếp tục thi'
-                      : isTeacher
-                        ? 'Thử phòng thi'
-                        : 'Vào phòng thi'}
-                    <Play className="w-3 h-3 fill-current" />
+                    {studentBlockedByContestTime
+                      ? phaseInfo.phase === 'upcoming'
+                        ? 'Chưa mở đề'
+                        : 'Đã đóng đề'
+                      : activeDraft?.mode === 'exam'
+                        ? 'Tiếp tục thi'
+                        : isTeacher
+                          ? 'Thử phòng thi'
+                          : 'Vào phòng thi'}
+                    {!studentBlockedByContestTime && <Play className="w-3 h-3 fill-current" />}
                   </button>
                 </div>
               </div>
@@ -511,15 +702,134 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
           </div>
         </div>
       )}
-      {/* Teacher Exam Security Modal */}
-      {isTeacher && securityModalExamId && securityDraft && (
+      {/* Teacher Exam Security & Contest Mode Modal */}
+      {isTeacher && securityModalExamId && securityDraft && contestDraft && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl space-y-4">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-xl space-y-4">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="w-5 h-5 text-rose-500" />
+              <Trophy className="w-5 h-5 text-amber-500" />
               <h3 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                Cài đặt Phòng thi &amp; Chống gian lận
+                Cài đặt Phòng thi &amp; Kỳ thi Contest
               </h3>
+            </div>
+
+            {/* Contest Mode & Room Code */}
+            <div className="rounded-xl border border-amber-200/80 dark:border-amber-500/30 bg-amber-50/40 dark:bg-amber-500/10 p-3.5 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-amber-900 dark:text-amber-200">
+                  Chế độ phát hành &amp; Mã phòng thi
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-950 border font-mono font-extrabold text-indigo-600 dark:text-indigo-400">
+                    {contestDraft.roomCode}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setContestDraft({ ...contestDraft, roomCode: generateRoomCode(6) })
+                    }
+                    className="p-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 cursor-pointer"
+                    title="Tạo mã mới"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'practice', label: 'Luyện tập tự do' },
+                    { id: 'contest', label: 'Kỳ thi tập trung (Contest)' },
+                  ] as Array<{ id: ExamReleaseMode; label: string }>
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setContestDraft({ ...contestDraft, releaseMode: m.id })}
+                    className={`py-2 px-3 rounded-xl border font-bold cursor-pointer ${
+                      contestDraft.releaseMode === m.id
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {contestDraft.releaseMode === 'contest' && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
+                        Giờ mở đề
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={contestDraft.startTime ? contestDraft.startTime.slice(0, 16) : ''}
+                        onChange={(e) =>
+                          setContestDraft({
+                            ...contestDraft,
+                            startTime: e.target.value
+                              ? new Date(e.target.value).toISOString()
+                              : undefined,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-600 dark:text-slate-300 mb-1">
+                        Giờ đóng đề
+                      </label>
+                      <input
+                        type="datetime-local"
+                        value={contestDraft.endTime ? contestDraft.endTime.slice(0, 16) : ''}
+                        onChange={(e) =>
+                          setContestDraft({
+                            ...contestDraft,
+                            endTime: e.target.value
+                              ? new Date(e.target.value).toISOString()
+                              : undefined,
+                          })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={contestDraft.freezeEnabled}
+                        onChange={(e) =>
+                          setContestDraft({ ...contestDraft, freezeEnabled: e.target.checked })
+                        }
+                        className="rounded text-sky-600"
+                      />
+                      <Snowflake className="w-3.5 h-3.5 text-sky-500" />
+                      Đóng băng BXH cuối giờ:
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        max={60}
+                        value={contestDraft.freezeLastMinutes}
+                        onChange={(e) =>
+                          setContestDraft({
+                            ...contestDraft,
+                            freezeLastMinutes: Math.max(0, Math.min(60, Number(e.target.value) || 0)),
+                          })
+                        }
+                        className="w-14 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono font-bold text-center"
+                      />
+                      <span>phút cuối</span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-3 text-xs sm:text-sm">
@@ -631,6 +941,7 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                 onClick={() => {
                   setSecurityModalExamId(null);
                   setSecurityDraft(null);
+                  setContestDraft(null);
                 }}
                 className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold cursor-pointer"
               >
@@ -640,8 +951,10 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                 type="button"
                 onClick={() => {
                   onUpdateExamSecurity(securityModalExamId, securityDraft);
+                  onUpdateExamContest(securityModalExamId, contestDraft);
                   setSecurityModalExamId(null);
                   setSecurityDraft(null);
+                  setContestDraft(null);
                 }}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
               >

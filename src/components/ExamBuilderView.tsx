@@ -2,24 +2,31 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Copy,
   Download,
   FileCode2,
   FileText,
   KeyRound,
+  Link2,
   Loader2,
   Play,
   Plus,
+  RefreshCw,
   Save,
   Settings,
   ShieldAlert,
+  Snowflake,
   Sparkles,
   Trash2,
+  Trophy,
   Upload,
   Users,
   Wand2,
 } from 'lucide-react';
 import type {
   Exam,
+  ExamContestConfig,
+  ExamReleaseMode,
   ExamSecurityConfig,
   GeminiConfig,
   Grade,
@@ -29,6 +36,11 @@ import type {
   ToleranceType,
   TrueFalseStatement,
 } from '../types';
+import {
+  buildContestJoinLink,
+  createDefaultContestConfig,
+  generateRoomCode,
+} from '../utils/contest';
 import { DEFAULT_EXAM_SECURITY } from '../utils/examRandomizer';
 import { geminiAiService } from '../services/geminiAi';
 import {
@@ -91,6 +103,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   const [security, setSecurity] = useState<ExamSecurityConfig>(() => ({
     ...DEFAULT_EXAM_SECURITY,
   }));
+  const [contest, setContest] = useState<ExamContestConfig>(() => createDefaultContestConfig());
   const [questions, setQuestions] = useState<Question[]>([]);
   const [statusMessage, setStatusMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
@@ -201,7 +214,16 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       setGrade(editingExam.grade);
       setDurationMinutes(editingExam.durationMinutes);
       setAssignedClasses(editingExam.assignedClasses ?? []);
-      setSecurity(editingExam.security ? { ...DEFAULT_EXAM_SECURITY, ...editingExam.security } : { ...DEFAULT_EXAM_SECURITY });
+      setSecurity(
+        editingExam.security
+          ? { ...DEFAULT_EXAM_SECURITY, ...editingExam.security }
+          : { ...DEFAULT_EXAM_SECURITY },
+      );
+      setContest(
+        editingExam.contest
+          ? { ...createDefaultContestConfig(editingExam.id), ...editingExam.contest }
+          : createDefaultContestConfig(editingExam.id),
+      );
       setQuestions(editingExam.questions);
       setActiveTab('manual');
       setStatusMessage(null);
@@ -420,6 +442,7 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       durationMinutes: Math.max(5, Math.min(180, Number(durationMinutes) || 30)),
       assignedClasses,
       security,
+      contest,
       questions,
       isCustom: true,
       createdAt: editingExam?.createdAt || new Date().toISOString(),
@@ -698,6 +721,152 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
               </div>
             )}
           </div>
+        </div>
+
+        {/* Contest Mode & Room Code Config */}
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-extrabold text-slate-700 dark:text-slate-200">
+              <Trophy className="w-4 h-4 text-amber-500" />
+              <span>Chế độ phát hành &amp; Kỳ thi tập trung (Contest Mode)</span>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-xs">
+              <span className="text-slate-500 font-semibold">Mã phòng:</span>
+              <span className="px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 font-mono font-extrabold text-indigo-700 dark:text-indigo-300 tracking-wider">
+                {contest.roomCode}
+              </span>
+              <button
+                type="button"
+                onClick={() => setContest((prev) => ({ ...prev, roomCode: generateRoomCode(6) }))}
+                title="Sinh mã phòng 6 ký tự mới"
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(contest.roomCode);
+                  setStatusMessage({ type: 'ok', text: `Đã sao chép mã phòng thi: ${contest.roomCode}` });
+                }}
+                title="Sao chép mã phòng"
+                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(buildContestJoinLink(contest.roomCode));
+                  setStatusMessage({ type: 'ok', text: 'Đã sao chép link vào thẳng phòng thi!' });
+                }}
+                title="Sao chép link vào thẳng phòng thi"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold cursor-pointer"
+              >
+                <Link2 className="w-3 h-3" />
+                Copy link
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            {(
+              [
+                {
+                  id: 'practice',
+                  title: 'Luyện tập tự do (Practice)',
+                  sub: 'Học sinh vào làm bất cứ lúc nào trong tuần.',
+                },
+                {
+                  id: 'contest',
+                  title: 'Kỳ thi tập trung (Contest Mode)',
+                  sub: 'Giới hạn giờ mở/đóng đề & đóng băng BXH cuối giờ.',
+                },
+              ] as Array<{ id: ExamReleaseMode; title: string; sub: string }>
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setContest((prev) => ({ ...prev, releaseMode: opt.id }))}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  contest.releaseMode === opt.id
+                    ? 'border-indigo-600 bg-indigo-50/70 dark:bg-indigo-500/15 ring-1 ring-indigo-500/30'
+                    : 'border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40'
+                }`}
+              >
+                <div className="font-bold text-slate-900 dark:text-white">{opt.title}</div>
+                <div className="text-slate-500 mt-0.5">{opt.sub}</div>
+              </button>
+            ))}
+          </div>
+
+          {contest.releaseMode === 'contest' && (
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+              <div className="md:col-span-4">
+                <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Thời gian mở đề (startTime)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={contest.startTime ? contest.startTime.slice(0, 16) : ''}
+                  onChange={(e) =>
+                    setContest((prev) => ({
+                      ...prev,
+                      startTime: e.target.value ? new Date(e.target.value).toISOString() : undefined,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  Thời gian đóng đề (endTime)
+                </label>
+                <input
+                  type="datetime-local"
+                  value={contest.endTime ? contest.endTime.slice(0, 16) : ''}
+                  onChange={(e) =>
+                    setContest((prev) => ({
+                      ...prev,
+                      endTime: e.target.value ? new Date(e.target.value).toISOString() : undefined,
+                    }))
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 font-mono"
+                />
+              </div>
+              <div className="md:col-span-4 p-2.5 rounded-xl border border-sky-200 dark:border-sky-500/30 bg-sky-50/60 dark:bg-sky-500/10 flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 cursor-pointer font-bold text-sky-900 dark:text-sky-200">
+                  <input
+                    type="checkbox"
+                    checked={contest.freezeEnabled}
+                    onChange={(e) =>
+                      setContest((prev) => ({ ...prev, freezeEnabled: e.target.checked }))
+                    }
+                    className="rounded text-sky-600"
+                  />
+                  <Snowflake className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                  <span>Đóng băng BXH</span>
+                </label>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={contest.freezeLastMinutes}
+                    onChange={(e) =>
+                      setContest((prev) => ({
+                        ...prev,
+                        freezeLastMinutes: Math.max(0, Math.min(60, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-12 px-1.5 py-1 rounded-lg border border-sky-300 dark:border-sky-700 bg-white dark:bg-slate-950 font-mono font-bold text-center"
+                  />
+                  <span className="text-[11px] text-sky-700 dark:text-sky-300">p cuối</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

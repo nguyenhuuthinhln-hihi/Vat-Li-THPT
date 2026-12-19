@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   Sparkles,
   Target,
+  Trophy,
   Wand2,
 } from 'lucide-react';
 import type {
@@ -38,6 +39,7 @@ interface ExamResultViewProps {
   isAiJudging?: boolean;
   aiJudgeError?: string;
   onTriggerAiEssayJudge?: () => void;
+  onOpenLeaderboard?: () => void;
   onRetry: () => void;
   onReviewWrong: (wrongQuestions: Question[]) => void;
   onAskAiExplain: (req: AiExplainRequest) => void;
@@ -88,6 +90,7 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
   isAiJudging = false,
   aiJudgeError = '',
   onTriggerAiEssayJudge,
+  onOpenLeaderboard,
   onRetry,
   onReviewWrong,
   onAskAiExplain,
@@ -163,6 +166,16 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenLeaderboard && (
+            <button
+              type="button"
+              onClick={onOpenLeaderboard}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold shadow-xs cursor-pointer"
+            >
+              <Trophy className="w-4 h-4" />
+              Xem Bảng xếp hạng
+            </button>
+          )}
           {wrongQuestions.length > 0 && (
             <button
               type="button"

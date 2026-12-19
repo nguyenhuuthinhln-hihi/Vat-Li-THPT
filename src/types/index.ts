@@ -6,6 +6,7 @@ export type AppTab =
   | 'dashboard'
   | 'knowledge'
   | 'exams'
+  | 'leaderboard'
   | 'builder'
   | 'wrongbook'
   | 'grading'
@@ -156,6 +157,17 @@ export interface ExamDraft {
   updatedAt: string;
 }
 
+export type ExamReleaseMode = 'practice' | 'contest';
+
+export interface ExamContestConfig {
+  releaseMode: ExamReleaseMode; // 'practice' (Luyện tập tự do) | 'contest' (Kỳ thi tập trung)
+  roomCode: string; // Mã phòng thi 6 ký tự (VD: VL12A9)
+  startTime?: string; // ISO datetime mở đề
+  endTime?: string; // ISO datetime đóng đề
+  freezeEnabled: boolean; // Đóng băng bảng xếp hạng cuối giờ
+  freezeLastMinutes: number; // Mặc định 15 phút cuối
+}
+
 export interface Exam {
   id: string;
   title: string;
@@ -165,6 +177,7 @@ export interface Exam {
   questions: Question[];
   assignedClasses?: string[]; // rỗng hoặc undefined = giao cho tất cả các lớp
   security?: ExamSecurityConfig;
+  contest?: ExamContestConfig;
   isCustom?: boolean;
   createdBy?: string;
   createdAt: string;
@@ -275,6 +288,7 @@ export interface SharedAppData {
   customExams: Exam[];
   examClassAssignments: Record<string, string[]>; // examId -> assigned classNames (empty = all)
   examSecurityOverrides?: Record<string, ExamSecurityConfig>; // examId -> security config
+  examContestOverrides?: Record<string, ExamContestConfig>; // examId -> contest mode & room code
   attempts: ExamAttempt[];
   updatedAt: string;
 }
@@ -287,6 +301,7 @@ export interface AppStorageData {
   customExams: Exam[];
   examClassAssignments: Record<string, string[]>;
   examSecurityOverrides: Record<string, ExamSecurityConfig>;
+  examContestOverrides: Record<string, ExamContestConfig>;
   attempts: ExamAttempt[];
   personalByUser: Record<string, UserPersonalData>;
 }

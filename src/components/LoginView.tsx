@@ -21,6 +21,7 @@ interface LoginViewProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   syncState: SyncConnectionState;
+  pendingRoomCode?: string | null;
 }
 
 export const LoginView: React.FC<LoginViewProps> = ({
@@ -28,6 +29,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   theme,
   onToggleTheme,
   syncState,
+  pendingRoomCode,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -141,6 +143,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 Nhập đúng Tên đăng nhập (Mã học sinh / Tài khoản giáo viên) và Mật khẩu đã được cấp.
               </p>
             </div>
+
+            {pendingRoomCode && (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-500/40 text-xs font-bold text-amber-900 dark:text-amber-200">
+                Bạn đang tham gia Phòng thi mã{' '}
+                <span className="font-mono text-sm tracking-wider px-1.5 py-0.5 rounded bg-white dark:bg-slate-900">
+                  {pendingRoomCode}
+                </span>{' '}
+                — Đăng nhập để vào phòng thi ngay!
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>

@@ -15,6 +15,7 @@ import {
 import type {
   Exam,
   ExamAttempt,
+  ExamContestConfig,
   ExamDraft,
   ExamSecurityConfig,
   FirebaseConfig,
@@ -190,6 +191,7 @@ export const firebaseSyncService = {
               customExams?: Exam[];
               examClassAssignments?: Record<string, string[]>;
               examSecurityOverrides?: Record<string, ExamSecurityConfig>;
+              examContestOverrides?: Record<string, ExamContestConfig>;
             })
           : {};
 
@@ -198,6 +200,7 @@ export const firebaseSyncService = {
           customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
           examClassAssignments: examsData.examClassAssignments,
           examSecurityOverrides: examsData.examSecurityOverrides,
+          examContestOverrides: examsData.examContestOverrides,
           attempts,
           updatedAt: new Date().toISOString(),
         });
@@ -229,12 +232,14 @@ export const firebaseSyncService = {
               customExams?: Exam[];
               examClassAssignments?: Record<string, string[]>;
               examSecurityOverrides?: Record<string, ExamSecurityConfig>;
+              examContestOverrides?: Record<string, ExamContestConfig>;
               updatedAt?: string;
             };
             callbacks.onRemoteUpdate({
               customExams: Array.isArray(d.customExams) ? d.customExams : [],
               examClassAssignments: d.examClassAssignments || {},
               examSecurityOverrides: d.examSecurityOverrides || {},
+              examContestOverrides: d.examContestOverrides || {},
               updatedAt: d.updatedAt || new Date().toISOString(),
             });
           }
@@ -333,6 +338,7 @@ export const firebaseSyncService = {
     customExams: Exam[],
     examClassAssignments: Record<string, string[]>,
     examSecurityOverrides: Record<string, ExamSecurityConfig>,
+    examContestOverrides: Record<string, ExamContestConfig>,
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
     try {
@@ -342,6 +348,7 @@ export const firebaseSyncService = {
           customExams,
           examClassAssignments,
           examSecurityOverrides,
+          examContestOverrides,
           updatedAt: new Date().toISOString(),
         }),
       );
@@ -404,6 +411,7 @@ export const firebaseSyncService = {
           customExams: shared.customExams,
           examClassAssignments: shared.examClassAssignments,
           examSecurityOverrides: shared.examSecurityOverrides || {},
+          examContestOverrides: shared.examContestOverrides || {},
           updatedAt: new Date().toISOString(),
         }),
       );
