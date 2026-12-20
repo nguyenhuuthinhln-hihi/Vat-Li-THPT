@@ -33,11 +33,19 @@ export interface FormulaVariable {
   unit: string;
 }
 
+export interface FormulaCorollary {
+  label: string;
+  latex: string;
+  note?: string;
+}
+
 export interface FormulaItem {
   id: string;
   name: string;
   latex: string;
   note?: string;
+  corollaries?: FormulaCorollary[];
+  applicableCondition?: string;
   variables: FormulaVariable[];
 }
 

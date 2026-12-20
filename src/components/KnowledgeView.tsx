@@ -122,7 +122,12 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
         domainName,
         ...lesson.tags,
         ...(lesson.applicableConditions || []),
-        ...lesson.formulas.map((f) => `${f.name} ${f.latex}`),
+        ...lesson.formulas.map(
+          (f) =>
+            `${f.name} ${f.latex} ${f.applicableCondition || ''} ${(f.corollaries || [])
+              .map((c) => `${c.label} ${c.latex}`)
+              .join(' ')}`,
+        ),
       ]
         .join(' ')
         .toLowerCase();
@@ -597,6 +602,55 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                                 </p>
                               )}
 
+                              {/* Các dạng hệ quả */}
+                              {formula.corollaries && formula.corollaries.length > 0 && (
+                                <div className="mt-3.5 space-y-2">
+                                  <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                                    Các dạng hệ quả &amp; Trường hợp đặc biệt
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-2">
+                                    {formula.corollaries.map((cor, cIdx) => {
+                                      const corCopyKey = `${formula.id}-cor-${cIdx}`;
+                                      return (
+                                        <div
+                                          key={cIdx}
+                                          className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2.5 space-y-1.5"
+                                        >
+                                          <div className="flex items-center justify-between gap-2">
+                                            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                              <MathRenderer text={cor.label} />
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleCopyLatex(corCopyKey, cor.latex)}
+                                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-[10px] font-semibold text-slate-500 dark:text-slate-400 cursor-pointer shrink-0"
+                                            >
+                                              {copiedFormulaId === corCopyKey ? (
+                                                <>
+                                                  <Check className="w-2.5 h-2.5 text-emerald-500" /> Đã chép
+                                                </>
+                                              ) : (
+                                                <>
+                                                  <Copy className="w-2.5 h-2.5" /> LaTeX
+                                                </>
+                                              )}
+                                            </button>
+                                          </div>
+                                          <div className="text-slate-900 dark:text-white overflow-x-auto">
+                                            <MathRenderer latex={cor.latex} block />
+                                          </div>
+                                          {cor.note && (
+                                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                              <MathRenderer text={cor.note} />
+                                            </p>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+
                               {/* Variables Table */}
                               <div className="mt-3 overflow-x-auto">
                                 <table className="w-full text-xs sm:text-sm border-collapse">
@@ -624,6 +678,17 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                                   </tbody>
                                 </table>
                               </div>
+
+                              {/* Điều kiện áp dụng riêng của công thức */}
+                              {formula.applicableCondition && (
+                                <div className="mt-3 rounded-xl border border-sky-200/80 dark:border-sky-500/25 bg-sky-50/70 dark:bg-sky-500/10 px-3 py-2 text-xs text-sky-900 dark:text-sky-200 leading-relaxed flex items-start gap-2">
+                                  <ShieldCheck className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                                  <span>
+                                    <strong className="font-bold">Điều kiện áp dụng: </strong>
+                                    <MathRenderer text={formula.applicableCondition} />
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </div>
                         ))}

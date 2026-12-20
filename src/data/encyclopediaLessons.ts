@@ -1,4 +1,5 @@
 import type { Lesson } from '../types';
+import { MECHANICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/mechanics';
 
 /**
  * Bách khoa Toàn thư Vật lí Thế giới — 12 Đại chuyên ngành Vật lí
@@ -9,139 +10,9 @@ import type { Lesson } from '../types';
  */
 export const ENCYCLOPEDIA_LESSONS: Lesson[] = [
   // =========================================================================
-  // 1. CƠ HỌC CỔ ĐIỂN & GIẢI TÍCH
+  // 1. CƠ HỌC CỔ ĐIỂN & GIẢI TÍCH (Bộ từ điển 7 đại nhóm trong encyclopedia/mechanics.ts)
   // =========================================================================
-  {
-    id: 'enc-1-co-hoc-vat-ran-luu-chat',
-    grade: 10,
-    domainId: 'classical-mechanics',
-    level: 'olympiad',
-    chapterId: 'enc-c1-rigid-fluid',
-    chapterTitle: 'Cơ học Vật rắn, Thiên thể & Cơ lưu chất',
-    title: 'Động lực học Vật rắn quay, Định luật Kepler & Phương trình Bernoulli',
-    summary:
-      'Mở rộng cơ học chất điểm sang chuyển động quay của vật rắn quanh trục, chuyển động hành tinh trong trường hấp dẫn Newton và dòng chảy lí tưởng của chất lưu.',
-    keyPoints: [
-      'Phương trình cơ bản động lực học vật rắn quay quanh trục cố định: tổng mômen ngoại lực bằng tích mômen quán tính và gia tốc góc ($M = I\\gamma$).',
-      'Khi tổng mômen ngoại lực bằng 0, mômen động lượng $L = I\\omega$ được bảo toàn.',
-      'Định luật vạn vật hấp dẫn Newton giải thích 3 định luật Kepler về quỹ đạo elip của hành tinh và vệ tinh.',
-      'Phương trình Bernoulli thể hiện định luật bảo toàn cơ năng trên một đơn vị thể tích dọc theo đường dòng của chất lưu lí tưởng.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-1-1',
-        name: 'Động lực học vật rắn quay & Định lí Huygens–Steiner',
-        latex: 'M = I\\gamma = \\dv{L}{t} \\quad ; \\quad I = I_G + m d^2 \\quad ; \\quad W_{\\text{đ, quay}} = \\frac{1}{2}I\\omega^2',
-        note: 'Mômen quán tính đĩa đặc đồng chất: $I = \\frac{1}{2}mR^2$; quả cầu đặc: $I = \\frac{2}{5}mR^2$; thanh mảnh qua tâm: $I = \\frac{1}{12}m\\ell^2$.',
-        variables: [
-          { symbol: 'M', meaning: 'Mômen lực đối với trục quay ($\\vec{M} = \\vec{r}\\times\\vec{F}$)', unit: 'N·m' },
-          { symbol: 'I', meaning: 'Mômen quán tính của vật rắn', unit: 'kg·m²' },
-          { symbol: '\\gamma', meaning: 'Gia tốc góc ($\\gamma = \\dv{\\omega}{t}$)', unit: 'rad/s²' },
-          { symbol: 'L', meaning: 'Mômen động lượng ($L = I\\omega$)', unit: 'kg·m²/s' },
-        ],
-      },
-      {
-        id: 'f-enc-1-2',
-        name: 'Hấp dẫn Newton & Định luật III Kepler',
-        latex: 'F = G\\frac{Mm}{r^2} \\quad ; \\quad W_t = -G\\frac{Mm}{r} \\quad ; \\quad \\frac{T^2}{a^3} = \\frac{4\\pi^2}{GM}',
-        variables: [
-          { symbol: 'G', meaning: 'Hằng số hấp dẫn ($6,674\\times 10^{-11}$)', unit: 'N·m²/kg²' },
-          { symbol: 'a', meaning: 'Bán trục lớn của quỹ đạo elip', unit: 'm' },
-          { symbol: 'T', meaning: 'Chu kì quay của hành tinh/vệ tinh', unit: 's' },
-        ],
-      },
-      {
-        id: 'f-enc-1-3',
-        name: 'Phương trình liên tục & Phương trình Bernoulli',
-        latex: 'S_1 v_1 = S_2 v_2 \\quad ; \\quad p + \\frac{1}{2}\\rho v^2 + \\rho g z = \\text{const}',
-        variables: [
-          { symbol: 'p', meaning: 'Áp suất tĩnh của chất lưu', unit: 'Pa' },
-          { symbol: '\\rho', meaning: 'Khối lượng riêng chất lưu', unit: 'kg/m³' },
-          { symbol: 'v', meaning: 'Tốc độ dòng chảy tại tiết diện $S$', unit: 'm/s' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Phương trình $M = I\\gamma$ áp dụng cho vật rắn tuyệt đối quay quanh trục cố định hoặc trục đối xứng chính đi qua khối tâm.',
-      'Phương trình Bernoulli chỉ đúng cho chất lưu lí tưởng: không nén được ($\\rho = \\text{const}$), không có độ nhớt (bỏ qua ma sát nội) và dòng chảy dừng (ổn định).',
-      'Định luật hấp dẫn Newton chính xác khi trường hấp dẫn yếu ($\\frac{GM}{rc^2} \\ll 1$) và $v \\ll c$; ở gần lỗ đen phải dùng Thuyết tương đối rộng.',
-    ],
-    pitfalls: [
-      'Khi tính động năng của vật lăn không trượt phải cộng CẢ động năng tịnh tiến khối tâm và động năng quay: $W_{\\text{đ}} = \\frac{1}{2}mv_G^2 + \\frac{1}{2}I_G\\omega^2$.',
-      'Quên rằng vận tốc tại điểm tiếp xúc đất của bánh xe lăn không trượt bằng $0$, còn đỉnh bánh xe có tốc độ $2v_G$.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-1-1',
-        title: 'Hình trụ đặc lăn không trượt xuống mặt phẳng nghiêng',
-        problem:
-          'Thả một hình trụ đặc đồng chất khối lượng $m$, bán kính $R$ ($I_G = \\frac{1}{2}mR^2$) lăn không trượt không vận tốc đầu từ độ cao $h = 3\\unit{m}$. Lấy $g = 10\\unit{m/s^2}$. Tính tốc độ khối tâm khi xuống chân dốc.',
-        solution:
-          'Áp dụng bảo toàn cơ năng (lực ma sát nghỉ không sinh công khi lăn không trượt):\n$$mgh = \\frac{1}{2}mv^2 + \\frac{1}{2}I_G\\omega^2 = \\frac{1}{2}mv^2 + \\frac{1}{2}\\left(\\frac{1}{2}mR^2\\right)\\left(\\frac{v}{R}\\right)^2 = \\frac{3}{4}mv^2$$\nSuy ra $v = \\sqrt{\\frac{4}{3}gh} = \\sqrt{\\frac{4}{3}\\cdot 10 \\cdot 3} = \\sqrt{40} \\approx 6,32\\unit{m/s}$.',
-        answer: '$v \\approx 6,32\\unit{m/s}$',
-      },
-    ],
-    relatedTopic: 'Động lực học',
-    tags: ['vật rắn', 'mômen quán tính', 'kepler', 'bernoulli', 'ipho', 'lưu chất'],
-  },
-  {
-    id: 'enc-1-lagrange-hamilton',
-    grade: 10,
-    domainId: 'classical-mechanics',
-    level: 'modern',
-    chapterId: 'enc-c1-analytical',
-    chapterTitle: 'Cơ học Giải tích',
-    title: 'Nguyên lí Tác dụng Tối thiểu, Phương trình Euler–Lagrange & Hamilton',
-    summary:
-      'Tái cấu trúc toàn bộ cơ học cổ điển bằng năng lượng vô hướng và tọa độ suy rộng, mở đường trực tiếp sang Cơ học lượng tử và Lý thuyết trường lượng tử.',
-    keyPoints: [
-      'Hàm Lagrange $\\mathcal{L} = T - V$ mã hóa toàn bộ động lực học của hệ cơ mà không cần tính lực liên kết.',
-      'Nguyên lí Hamilton: quỹ đạo thực của hệ làm dừng (cực trị hóa) phiếm hàm tác dụng $S = \\int_{t_1}^{t_2} \\mathcal{L}\\,\\mathrm{d}t$.',
-      'Định lí Noether: mỗi đối xứng liên tục của $\\mathcal{L}$ tương ứng với một định luật bảo toàn (tịnh tiến thời gian $\\leftrightarrow$ năng lượng; tịnh tiến không gian $\\leftrightarrow$ động lượng; quay $\\leftrightarrow$ mômen động lượng).',
-      'Biến đổi Legendre chuyển từ hàm Lagrange $\\mathcal{L}(q, \\dot{q}, t)$ sang hàm Hamilton $\\mathcal{H}(q, p, t)$.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-1-lh1',
-        name: 'Hàm Lagrange & Phương trình Euler–Lagrange',
-        latex: '\\mathcal{L}(q_i, \\dot{q}_i, t) = T - V \\quad ; \\quad \\dv{}{t}\\left(\\pdv{\\mathcal{L}}{\\dot{q}_i}\\right) - \\pdv{\\mathcal{L}}{q_i} = 0',
-        variables: [
-          { symbol: 'q_i, \\dot{q}_i', meaning: 'Tọa độ suy rộng và vận tốc suy rộng bậc $i$', unit: 'tùy hệ tọa độ' },
-          { symbol: 'T, V', meaning: 'Tổng động năng và thế năng của hệ', unit: 'J' },
-        ],
-      },
-      {
-        id: 'f-enc-1-lh2',
-        name: 'Hàm Hamilton & Hệ phương trình chính tắc Hamilton',
-        latex: 'p_i = \\pdv{\\mathcal{L}}{\\dot{q}_i} \\quad ; \\quad \\mathcal{H} = \\sum_i p_i \\dot{q}_i - \\mathcal{L} \\quad ; \\quad \\dot{q}_i = \\pdv{\\mathcal{H}}{p_i}, \\quad \\dot{p}_i = -\\pdv{\\mathcal{H}}{q_i}',
-        variables: [
-          { symbol: 'p_i', meaning: 'Động lượng suy rộng liên hợp với $q_i$', unit: 'tùy hệ' },
-          { symbol: '\\mathcal{H}', meaning: 'Hàm Hamilton (bằng tổng cơ năng $T+V$ với liên kết dừng)', unit: 'J' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Dạng phương trình Euler–Lagrange chuẩn áp dụng cho hệ có liên kết holonom (biểu diễn được bằng phương trình tọa độ) và lực thế bảo toàn (hoặc thế suy rộng phụ thuộc vận tốc như lực Lorentz).',
-      'Khi có lực tiêu tán (ma sát), phải bổ sung lực suy rộng không thế $Q_i^{\\text{nc}}$ vào vế phải phương trình Euler–Lagrange.',
-    ],
-    pitfalls: [
-      'Nhầm lẫn hàm Lagrange $\\mathcal{L} = T - V$ (hiệu động năng và thế năng) với cơ năng $E = T + V$.',
-      'Khi chuyển sang hệ phương trình Hamilton, phải biểu diễn toàn bộ vận tốc $\\dot{q}_i$ theo $(q_i, p_i)$ trước khi lấy đạo hàm riêng.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-1-2',
-        title: 'Thiết lập phương trình dao động con lắc đơn bằng Euler–Lagrange',
-        problem:
-          'Viết hàm Lagrange và suy ra phương trình chuyển động cho con lắc đơn chiều dài $\\ell$, khối lượng $m$, góc lệch $\\theta$.',
-        solution:
-          'Chọn tọa độ suy rộng $q = \\theta$. Ta có $T = \\frac{1}{2}m\\ell^2\\dot{\\theta}^2$ và $V = mg\\ell(1 - \\cos\\theta)$.\nHàm Lagrange: $\\mathcal{L} = \\frac{1}{2}m\\ell^2\\dot{\\theta}^2 - mg\\ell(1 - \\cos\\theta)$.\nTính đạo hàm: $\\pdv{\\mathcal{L}}{\\dot{\\theta}} = m\\ell^2\\dot{\\theta}$ và $\\pdv{\\mathcal{L}}{\\theta} = -mg\\ell\\sin\\theta$.\nThay vào Euler–Lagrange: $m\\ell^2\\ddot{\\theta} + mg\\ell\\sin\\theta = 0 \\Rightarrow \\ddot{\\theta} + \\frac{g}{\\ell}\\sin\\theta = 0$.',
-        answer: '$\\ddot{\\theta} + \\frac{g}{\\ell}\\sin\\theta = 0$',
-      },
-    ],
-    relatedTopic: 'Dao động cơ',
-    tags: ['lagrange', 'hamilton', 'noether', 'cơ học giải tích', 'đại học'],
-  },
+  ...MECHANICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
   // 2. DAO ĐỘNG, SÓNG CƠ & ÂM HỌC (MỞ RỘNG)

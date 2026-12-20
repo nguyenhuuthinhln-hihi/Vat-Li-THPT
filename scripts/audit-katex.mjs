@@ -309,58 +309,75 @@ function auditFile(filePath) {
     });
   }
 
+  function inspectStringValue(node, value, rawText, parentNode, isStringRaw = false) {
+    // Xác định tên thuộc tính cha (nếu đây là giá trị của { latex: '...' } hoặc { latex: String.raw`...` })
+    let parentPropName = '';
+    if (parentNode && ts.isPropertyAssignment(parentNode)) {
+      const nameNode = parentNode.name;
+      if (ts.isIdentifier(nameNode) || ts.isStringLiteral(nameNode)) {
+        parentPropName = nameNode.text;
+      }
+    }
+
+    const isPureLatexField = PURE_LATEX_PROP_NAMES.has(parentPropName);
+    const hasMathDelimiter =
+      value.includes('$') || value.includes('\\(') || value.includes('\\[');
+
+    if (!isStringRaw && (isPureLatexField || hasMathDelimiter)) {
+      const escapeIssues = checkEscapeControlChars(value, rawText);
+      escapeIssues.forEach((msg) => record(node, msg));
+    }
+
+    if (isPureLatexField) {
+      // Bỏ qua mẫu biểu diễn nút block "$$...$$" hay mô tả text
+      if (value.trim() && !value.includes('$')) {
+        formulaCount += 1;
+        const exprIssues = validateKatexExpression(value.trim(), parentPropName === 'latex');
+        exprIssues.forEach((msg) => record(node, msg));
+      }
+    } else if (hasMathDelimiter) {
+      // Bỏ qua chuỗi phân tích code nội bộ (so sánh ký tự '$', '$$') hoặc gợi ý placeholder "$...$"
+      const trimmedVal = value.trim();
+      const isPurePlaceholder =
+        trimmedVal === '$' ||
+        trimmedVal === '$$' ||
+        /^\$\$?\.{2,3}\$\$?$/.test(trimmedVal) ||
+        value.includes('dùng $...$') ||
+        value.includes('trong $...$') ||
+        value.includes('$\\text{$$\\dots$$}$');
+
+      if (!isPurePlaceholder) {
+        const { issues: delimIssues, expressions } = checkDelimitersAndExtractMath(value);
+        delimIssues.forEach((msg) => record(node, msg));
+        for (const { expr, displayMode } of expressions) {
+          if (expr === '...' || expr === '…') continue;
+          formulaCount += 1;
+          const exprIssues = validateKatexExpression(expr, displayMode);
+          exprIssues.forEach((msg) => record(node, msg));
+        }
+      }
+    }
+  }
+
   function visit(node) {
+    // Hỗ trợ đầy đủ String.raw`...` (dùng rawText chính xác như runtime)
+    if (
+      ts.isTaggedTemplateExpression(node) &&
+      node.tag.getText(sourceFile).replace(/\s+/g, '') === 'String.raw' &&
+      ts.isNoSubstitutionTemplateLiteral(node.template)
+    ) {
+      const rawContent =
+        node.template.rawText !== undefined
+          ? node.template.rawText
+          : node.template.getText(sourceFile).slice(1, -1);
+      inspectStringValue(node, rawContent, node.getText(sourceFile), node.parent, true);
+      return; // Không duyệt lại template con để tránh kiểm tra trùng
+    }
+
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
       const value = node.text;
       const rawText = node.getText(sourceFile);
-
-      // Xác định tên thuộc tính cha (nếu đây là giá trị của { latex: '...' })
-      let parentPropName = '';
-      if (ts.isPropertyAssignment(node.parent)) {
-        const nameNode = node.parent.name;
-        if (ts.isIdentifier(nameNode) || ts.isStringLiteral(nameNode)) {
-          parentPropName = nameNode.text;
-        }
-      }
-
-      const isPureLatexField = PURE_LATEX_PROP_NAMES.has(parentPropName);
-      const hasMathDelimiter =
-        value.includes('$') || value.includes('\\(') || value.includes('\\[');
-
-      if (isPureLatexField || hasMathDelimiter) {
-        const escapeIssues = checkEscapeControlChars(value, rawText);
-        escapeIssues.forEach((msg) => record(node, msg));
-      }
-
-      if (isPureLatexField) {
-        // Bỏ qua mẫu biểu diễn nút block "$$...$$" hay mô tả text
-        if (value.trim() && !value.includes('$')) {
-          formulaCount += 1;
-          const exprIssues = validateKatexExpression(value.trim(), parentPropName === 'latex');
-          exprIssues.forEach((msg) => record(node, msg));
-        }
-      } else if (hasMathDelimiter) {
-        // Bỏ qua chuỗi phân tích code nội bộ (so sánh ký tự '$', '$$') hoặc gợi ý placeholder "$...$"
-        const trimmedVal = value.trim();
-        const isPurePlaceholder =
-          trimmedVal === '$' ||
-          trimmedVal === '$$' ||
-          /^\$\$?\.{2,3}\$\$?$/.test(trimmedVal) ||
-          value.includes('dùng $...$') ||
-          value.includes('trong $...$') ||
-          value.includes('$\\text{$$\\dots$$}$');
-
-        if (!isPurePlaceholder) {
-          const { issues: delimIssues, expressions } = checkDelimitersAndExtractMath(value);
-          delimIssues.forEach((msg) => record(node, msg));
-          for (const { expr, displayMode } of expressions) {
-            if (expr === '...' || expr === '…') continue;
-            formulaCount += 1;
-            const exprIssues = validateKatexExpression(expr, displayMode);
-            exprIssues.forEach((msg) => record(node, msg));
-          }
-        }
-      }
+      inspectStringValue(node, value, rawText, node.parent, false);
     }
 
     ts.forEachChild(node, visit);
