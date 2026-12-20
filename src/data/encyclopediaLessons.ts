@@ -1,4 +1,5 @@
 import type { Lesson } from '../types';
+import { ELECTROMAGNETISM_ENCYCLOPEDIA_LESSONS } from './encyclopedia/electromagnetism';
 import { MECHANICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/mechanics';
 import { THERMODYNAMICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/thermodynamics';
 import { WAVES_OPTICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/waves-optics';
@@ -27,127 +28,9 @@ export const ENCYCLOPEDIA_LESSONS: Lesson[] = [
   ...THERMODYNAMICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
-  // 4. ĐIỆN TỪ HỌC (MẠCH ĐIỆN AC & MAXWELL & SÓNG ĐIỆN TỪ)
+  // 4. ĐIỆN TỪ HỌC & ĐIỆN ĐỘNG LỰC HỌC (encyclopedia/electromagnetism.ts)
   // =========================================================================
-  {
-    id: 'enc-4-mach-dien-xoay-chieu',
-    grade: 12,
-    domainId: 'electromagnetism',
-    level: 'olympiad',
-    chapterId: 'enc-c4-ac-circuits',
-    chapterTitle: 'Mạch điện Xoay chiều RLC & Máy biến áp',
-    title: 'Dòng điện Xoay chiều, Mạch RLC nối tiếp, Cộng hưởng & Máy biến áp',
-    summary:
-      'Phân tích mạch điện xoay chiều hình sin bằng phương pháp giản đồ vectơ Fresnel và số phức: cảm kháng, dung kháng, tổng trở, hệ số công suất, cộng hưởng điện và nguyên lí truyền tải điện năng.',
-    keyPoints: [
-      'Cường độ dòng điện và điện áp xoay chiều biến thiên điều hòa theo thời gian với giá trị hiệu dụng $I = I_0 / \\sqrt{2}$, $U = U_0 / \\sqrt{2}$.',
-      'Trong mạch RLC nối tiếp: $u_R$ cùng pha $i$, $u_L$ sớm pha $\\frac{\\pi}{2}$ so với $i$, $u_C$ trễ pha $\\frac{\\pi}{2}$ so với $i$.',
-      'Khi $Z_L = Z_C$ (hay $\\omega = \\frac{1}{\\sqrt{LC}}$), xảy ra cộng hưởng điện: tổng trở nhỏ nhất $Z_{\\min} = R$, cường độ hiệu dụng và công suất tiêu thụ đạt cực đại, $u$ cùng pha $i$.',
-      'Máy biến áp hoạt động dựa trên hiện tượng cảm ứng điện từ, biến đổi điện áp xoay chiều để giảm hao phí tỏa nhiệt $\\Delta P = \\frac{P^2 R}{U^2 \\cos^2\\varphi}$ trên đường dây tải điện.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-4-ac1',
-        name: 'Cảm kháng, Dung kháng, Tổng trở & Độ lệch pha mạch RLC nối tiếp',
-        latex: 'Z_L = \\omega L \\quad ; \\quad Z_C = \\frac{1}{\\omega C} \\quad ; \\quad Z = \\sqrt{R^2 + (Z_L - Z_C)^2} \\quad ; \\quad \\tan\\varphi = \\frac{Z_L - Z_C}{R}',
-        note: 'Trong biểu diễn số phức (trình độ HSG/Đại học): $\\tilde{Z} = R + j\\left(\\omega L - \\frac{1}{\\omega C}\\right)$.',
-        variables: [
-          { symbol: 'Z_L, Z_C, Z', meaning: 'Cảm kháng, dung kháng và tổng trở toàn mạch', unit: 'Ω' },
-          { symbol: 'L, C', meaning: 'Độ tự cảm cuộn dây thuần cảm và điện dung tụ điện', unit: 'H ; F' },
-          { symbol: '\\varphi', meaning: 'Độ lệch pha của điện áp $u$ so với dòng điện $i$', unit: 'rad' },
-        ],
-      },
-      {
-        id: 'f-enc-4-ac2',
-        name: 'Công suất xoay chiều, Cộng hưởng & Công thức Máy biến áp lí tưởng',
-        latex: 'P = U I \\cos\\varphi = I^2 R \\quad ; \\quad f_0 = \\frac{1}{2\\pi\\sqrt{LC}} \\quad ; \\quad \\frac{U_1}{U_2} = \\frac{N_1}{N_2} = \\frac{I_2}{I_1}',
-        variables: [
-          { symbol: '\\cos\\varphi = R/Z', meaning: 'Hệ số công suất của đoạn mạch xoay chiều', unit: 'không thứ nguyên' },
-          { symbol: 'f_0', meaning: 'Tần số cộng hưởng điện của mạch RLC', unit: 'Hz' },
-          { symbol: 'N_1, N_2', meaning: 'Số vòng dây cuộn sơ cấp và cuộn thứ cấp máy biến áp', unit: 'vòng' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Các công thức $Z_L = \\omega L$, $Z_C = 1/(\\omega C)$ chỉ áp dụng cho dòng điện xoay chiều hình sin xác lập (chế độ dừng, bỏ qua quá trình quá độ lúc đóng/ngắt mạch) với các linh kiện tuyến tính.',
-      'Hệ thức máy biến áp lí tưởng $\\frac{U_1}{U_2} = \\frac{N_1}{N_2} = \\frac{I_2}{I_1}$ bỏ qua điện trở dây quấn, từ thông rò và tổn hao dòng điện Foucault trong lõi thép.',
-    ],
-    pitfalls: [
-      'Điện áp hiệu dụng toàn mạch KHÔNG bằng tổng đại số các điện áp thành phần: $U = \\sqrt{U_R^2 + (U_L - U_C)^2} \\neq U_R + U_L + U_C$.',
-      'Khi cuộn dây có điện trở trong $r > 0$, phải cộng $r$ vào phần điện trở thuần: $Z = \\sqrt{(R+r)^2 + (Z_L - Z_C)^2}$ và $P = I^2(R+r)$.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-4-ac1',
-        title: 'Tính tổng trở, dòng điện hiệu dụng và công suất mạch RLC',
-        problem:
-          'Đặt điện áp xoay chiều $u = 200\\sqrt{2}\\cos(100\\pi t)\\unit{V}$ vào hai đầu đoạn mạch RLC nối tiếp có $R = 60\\unit{\\Omega}$, $Z_L = 120\\unit{\\Omega}$, $Z_C = 40\\unit{\\Omega}$. Tính tổng trở $Z$, cường độ hiệu dụng $I$ và công suất tiêu thụ $P$.',
-        solution:
-          'Điện áp hiệu dụng: $U = \\frac{200\\sqrt{2}}{\\sqrt{2}} = 200\\unit{V}$.\nTổng trở mạch: $Z = \\sqrt{60^2 + (120 - 40)^2} = \\sqrt{60^2 + 80^2} = 100\\unit{\\Omega}$.\nCường độ hiệu dụng: $I = \\frac{U}{Z} = \\frac{200}{100} = 2\\unit{A}$.\nCông suất tiêu thụ: $P = I^2 R = 2^2 \\cdot 60 = 240\\unit{W}$.',
-        answer: '$Z = 100\\unit{\\Omega}$, $I = 2\\unit{A}$, $P = 240\\unit{W}$',
-      },
-    ],
-    relatedTopic: 'Từ trường',
-    tags: ['mạch điện ac', 'xoay chiều', 'rlc', 'cộng hưởng', 'máy biến áp', 'điện từ học'],
-  },
-  {
-    id: 'enc-4-maxwell-song-dien-tu',
-    grade: 12,
-    domainId: 'electromagnetism',
-    level: 'modern',
-    chapterId: 'enc-c4-maxwell',
-    chapterTitle: 'Trường Điện từ & Hệ phương trình Maxwell',
-    title: 'Hệ phương trình Maxwell, Dòng điện dịch & Sóng điện từ',
-    summary:
-      'Bốn phương trình thống nhất toàn bộ hiện tượng điện, từ và ánh sáng thành một trường điện từ duy nhất lan truyền trong chân không với tốc độ ánh sáng $c$.',
-    keyPoints: [
-      'Định luật Gauss cho điện trường khẳng định điện tích là nguồn của điện trường; định luật Gauss cho từ trường khẳng định không tồn tại đơn cực từ tự do.',
-      'Maxwell bổ sung dòng điện dịch $\\varepsilon_0 \\pdv{\\vec{E}}{t}$ vào định luật Ampère, tiên đoán sự tồn tại của sóng điện từ ngang.',
-      'Tốc độ sóng điện từ trong chân không được quyết định hoàn toàn bởi hai hằng số điện từ cơ bản: $c = \\frac{1}{\\sqrt{\\varepsilon_0 \\mu_0}}$.',
-      'Mật độ thông lượng năng lượng điện từ truyền đi được mô tả bởi vectơ Poynting $\\vec{S} = \\frac{1}{\\mu_0}(\\vec{E}\\times\\vec{B})$.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-4-1',
-        name: 'Hệ 4 phương trình Maxwell dạng vi phân (trong chân không)',
-        latex: '\\nabla \\cdot \\vec{E} = \\frac{\\rho}{\\varepsilon_0} \\quad ; \\quad \\nabla \\cdot \\vec{B} = 0 \\quad ; \\quad \\nabla \\times \\vec{E} = -\\pdv{\\vec{B}}{t} \\quad ; \\quad \\nabla \\times \\vec{B} = \\mu_0 \\vec{J} + \\mu_0 \\varepsilon_0 \\pdv{\\vec{E}}{t}',
-        variables: [
-          { symbol: '\\rho', meaning: 'Mật độ điện tích khối', unit: 'C/m³' },
-          { symbol: '\\vec{J}', meaning: 'Vectơ mật độ dòng điện', unit: 'A/m²' },
-          { symbol: '\\varepsilon_0, \\mu_0', meaning: 'Hằng số điện và hằng số từ của chân không', unit: 'F/m ; H/m' },
-        ],
-      },
-      {
-        id: 'f-enc-4-2',
-        name: 'Tốc độ ánh sáng, Liên hệ biên độ sóng phẳng & Vectơ Poynting',
-        latex: 'c = \\frac{1}{\\sqrt{\\varepsilon_0 \\mu_0}} \\quad ; \\quad E_0 = c B_0 \\quad ; \\quad \\vec{S} = \\frac{1}{\\mu_0}(\\vec{E} \\times \\vec{B})',
-        variables: [
-          { symbol: 'c', meaning: 'Tốc độ sóng điện từ trong chân không ($299\\,792\\,458$)', unit: 'm/s' },
-          { symbol: '\\vec{S}', meaning: 'Vectơ Poynting (công suất truyền qua 1 đơn vị diện tích)', unit: 'W/m²' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Hệ phương trình Maxwell cổ điển là chính xác ở mọi tốc độ (tự động bất biến Lorentz), nhưng không mô tả bản chất lượng tử hóa photon ở cường độ cực yếu hay thang năng lượng cao (cần Điện động lực học lượng tử QED).',
-      'Trong môi trường vật chất tuyến tính đẳng hướng, thay $\\varepsilon_0 \\to \\varepsilon\\varepsilon_0$ và $\\mu_0 \\to \\mu\\mu_0$, tốc độ sóng giảm còn $v = c/n$ với chiết suất $n = \\sqrt{\\varepsilon\\mu}$.',
-    ],
-    pitfalls: [
-      'Sóng điện từ là sóng NGANG với $\\vec{E} \\perp \\vec{B} \\perp \\vec{v}$ nhưng dao động của $\\vec{E}$ và $\\vec{B}$ luôn CÙNG PHA tại mọi điểm trong không gian tự do.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-4-1',
-        title: 'Biên độ cảm ứng từ và cường độ sóng điện từ phẳng',
-        problem:
-          'Một sóng điện từ phẳng truyền trong chân không có biên độ cường độ điện trường $E_0 = 60\\unit{V/m}$. Tính biên độ cảm ứng từ $B_0$ và cường độ trung bình $I$ của sóng (lấy $c = 3\\times 10^8\\unit{m/s}$, $\\mu_0 = 4\\pi\\times 10^{-7}\\unit{H/m}$).',
-        solution:
-          '1) Biên độ cảm ứng từ: $B_0 = \\frac{E_0}{c} = \\frac{60}{3\\times 10^8} = 2\\times 10^{-7}\\unit{T}$.\n2) Cường độ trung bình (độ lớn trung bình vectơ Poynting):\n$$I = \\langle S \\rangle = \\frac{E_0 B_0}{2\\mu_0} = \\frac{60 \\cdot 2\\times 10^{-7}}{2 \\cdot 4\\pi\\times 10^{-7}} = \\frac{15}{\\pi} \\approx 4,77\\unit{W/m^2}.$$',
-        answer: '$B_0 = 2\\times 10^{-7}\\unit{T}$, $I \\approx 4,77\\unit{W/m^2}$',
-      },
-    ],
-    relatedTopic: 'Từ trường',
-    tags: ['maxwell', 'sóng điện từ', 'poynting', 'dòng điện dịch', 'điện từ học'],
-  },
+  ...ELECTROMAGNETISM_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
   // 6. THUYẾT TƯƠNG ĐỐI HẸP & RỘNG
