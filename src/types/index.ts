@@ -47,18 +47,48 @@ export interface WorkedExample {
   answer: string;
 }
 
+export type KnowledgeLevel = 'thpt' | 'olympiad' | 'modern';
+
+export type PhysicsDomainId =
+  | 'classical-mechanics'
+  | 'oscillations-waves'
+  | 'thermodynamics-statmech'
+  | 'electromagnetism'
+  | 'optics-photonics'
+  | 'relativity'
+  | 'quantum-mechanics'
+  | 'atomic-molecular'
+  | 'condensed-matter'
+  | 'nuclear-particle'
+  | 'astrophysics-cosmology'
+  | 'experimental-physics';
+
 export interface Lesson {
   id: string;
   grade: Grade;
+  domainId?: PhysicsDomainId;
+  level?: KnowledgeLevel;
   chapterId: string;
   chapterTitle: string;
   title: string;
   summary: string;
   keyPoints: string[];
   formulas: FormulaItem[];
+  applicableConditions?: string[];
   pitfalls: string[];
   examples: WorkedExample[];
+  relatedTopic?: string;
   tags: string[];
+}
+
+export type AiExpansionMode = 'proof' | 'ipho' | 'university';
+
+export interface AiLessonExpansionEntry {
+  lessonId: string;
+  mode: AiExpansionMode;
+  content: string;
+  modelUsed: string;
+  createdAt: string;
 }
 
 export type QuestionType = 'single_choice' | 'true_false' | 'short_answer' | 'essay';

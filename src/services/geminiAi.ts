@@ -1,6 +1,8 @@
 import type {
   AiChatMessage,
+  AiExpansionMode,
   AiExplainRequest,
+  AiLessonExpansionEntry,
   CognitiveLevel,
   EssayQuestion,
   EssayRubricBreakdown,
@@ -9,6 +11,7 @@ import type {
   GeminiConfig,
   GeminiModelOption,
   Grade,
+  Lesson,
   Question,
   QuestionType,
   TrueFalseStatement,
@@ -1115,5 +1118,104 @@ YÊU CẦU: score BẮT BUỘC nằm trong [0, maxPoints] tương ứng của t�
       modelUsed: apiRes.modelUsed,
       fallbackFrom: apiRes.fallbackFrom,
     };
+  },
+
+  /**
+   * AI Biên soạn mở rộng bài học trong Bách khoa Toàn thư Vật lí:
+   * - 'proof'      : Chứng minh chi tiết công thức từ nguyên lí đầu tiên
+   * - 'ipho'       : Kiến thức & kỹ thuật giải bài nâng cao HSG / IPhO / AP Physics
+   * - 'university' : Mở rộng lên góc nhìn Đại học & Vật lí hiện đại
+   */
+  async expandLesson(
+    config: GeminiConfig,
+    lesson: Lesson,
+    mode: AiExpansionMode,
+  ): Promise<{ entry: AiLessonExpansionEntry; fallbackFrom?: string }> {
+    const modePrompt =
+      mode === 'proof'
+        ? 'Hãy trình bày CHỨNG MINH CHẶT CHẼ từng bước các công thức trọng tâm của bài học từ các nguyên lí vật lí đầu tiên (có giải tích vi tích phân nếu cần), chỉ rõ giả thiết và điều kiện biên.'
+        : mode === 'ipho'
+          ? 'Hãy biên soạn chuyên đề mở rộng dành cho học sinh giỏi Quốc gia / IPhO / AP Physics C: các hệ quả nâng cao, kỹ thuật giải nhanh tinh tế, các tình huống giới hạn và 1 bài toán mẫu chuẩn HSG có lời giải chi tiết.'
+          : 'Hãy mở rộng chủ đề này lên trình độ Đại học & Vật lí hiện đại: mối liên hệ với vật lí lý thuyết hiện đại, giới hạn của mô hình cổ điển và ứng dụng công nghệ mũi nhọn thế kỷ XXI.';
+
+    const formulasSummary = lesson.formulas
+      .map((f) => `- ${f.name}: $${f.latex}$`)
+      .join('\n');
+
+    const prompt = `Bạn là Giáo sư Vật lí biên soạn Bách khoa Toàn thư Vật lí tiếng Việt chuẩn học thuật quốc tế.
+Chủ đề bài học: "${lesson.title}" (${lesson.chapterTitle})
+Tóm tắt: ${lesson.summary}
+Các công thức chính:
+${formulasSummary}
+
+YÊU CẦU:
+${modePrompt}
+
+QUY TẮC TRÌNH BÀY BẮT BUỘC:
+- Trình bày bằng tiếng Việt học thuật rõ ràng, chia mục bằng **tiêu đề in đậm** và gạch đầu dòng mạch lạc.
+- MỌI công thức Toán – Vật lí bắt buộc đặt trong $...$ (inline) hoặc $$...$$ (công thức khối).
+- TUYỆT ĐỐI không đặt chữ tiếng Việt có dấu trực tiếp trong math mode (luôn bọc trong \\text{...}).
+- Kiểm tra tính chính xác tuyệt đối về mặt vật lí, thứ nguyên và đơn vị SI.`;
+
+    const apiRes = await callGeminiApiWithFallback({
+      config,
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      temperature: 0.35,
+    });
+
+    const entry: AiLessonExpansionEntry = {
+      lessonId: lesson.id,
+      mode,
+      content: apiRes.text.trim(),
+      modelUsed: apiRes.modelUsed,
+      createdAt: new Date().toISOString(),
+    };
+
+    aiLessonExpansionCache.save(entry);
+    return { entry, fallbackFrom: apiRes.fallbackFrom };
+  },
+};
+
+const AI_EXPANSION_CACHE_KEY = 'vatli_thpt_ai_encyclopedia_cache_v1';
+
+export const aiLessonExpansionCache = {
+  loadAll(): Record<string, AiLessonExpansionEntry> {
+    try {
+      const raw = localStorage.getItem(AI_EXPANSION_CACHE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, AiLessonExpansionEntry>) : {};
+    } catch {
+      return {};
+    }
+  },
+
+  makeKey(lessonId: string, mode: AiExpansionMode): string {
+    return `${lessonId}__${mode}`;
+  },
+
+  get(lessonId: string, mode: AiExpansionMode): AiLessonExpansionEntry | null {
+    const all = this.loadAll();
+    return all[this.makeKey(lessonId, mode)] ?? null;
+  },
+
+  save(entry: AiLessonExpansionEntry): void {
+    try {
+      const all = this.loadAll();
+      all[this.makeKey(entry.lessonId, entry.mode)] = entry;
+      localStorage.setItem(AI_EXPANSION_CACHE_KEY, JSON.stringify(all));
+    } catch {
+      // Ignore quota errors
+    }
+  },
+
+  remove(lessonId: string, mode: AiExpansionMode): void {
+    try {
+      const all = this.loadAll();
+      delete all[this.makeKey(lessonId, mode)];
+      localStorage.setItem(AI_EXPANSION_CACHE_KEY, JSON.stringify(all));
+    } catch {
+      // Ignore
+    }
   },
 };

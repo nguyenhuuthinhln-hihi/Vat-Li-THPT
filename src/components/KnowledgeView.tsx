@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -9,26 +9,52 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  Globe2,
+  KeyRound,
   Lightbulb,
+  Loader2,
   Play,
+  RefreshCw,
   Search,
+  Settings,
+  ShieldCheck,
   Sparkles,
+  Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
-import type { Grade, Lesson } from '../types';
-import { PHYSICS_CONSTANTS } from '../data/constants';
+import type {
+  AiExpansionMode,
+  AiLessonExpansionEntry,
+  GeminiConfig,
+  Grade,
+  KnowledgeLevel,
+  Lesson,
+  PhysicsDomainId,
+} from '../types';
+import {
+  KNOWLEDGE_LEVEL_META,
+  PHYSICS_DOMAIN_MAP,
+  PHYSICS_DOMAINS,
+} from '../data/physicsDomains';
+import { aiLessonExpansionCache, geminiAiService } from '../services/geminiAi';
 import { MathRenderer } from './MathRenderer';
+import { PhysicsToolkitPanel } from './PhysicsToolkitPanel';
 
 interface KnowledgeViewProps {
   lessons: Lesson[];
   bookmarkedIds: string[];
   completedIds: string[];
+  geminiConfig: GeminiConfig;
+  onOpenAiSettings: () => void;
   onToggleBookmark: (lessonId: string) => void;
   onToggleCompleted: (lessonId: string) => void;
   onGoToExams?: () => void;
 }
 
-type GradeFilter = 'all' | 'bookmarked' | 'constants' | Grade;
+type TopSection = 'encyclopedia' | 'toolkit';
+type LevelFilter = 'all' | 'bookmarked' | KnowledgeLevel;
+type GradeSubFilter = 'all' | Grade;
 
 const GRADE_BADGE_STYLES: Record<Grade, string> = {
   10: 'bg-sky-100 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300 border-sky-200 dark:border-sky-500/30',
@@ -36,19 +62,37 @@ const GRADE_BADGE_STYLES: Record<Grade, string> = {
   12: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30',
 };
 
+const EXPANSION_MODES: Array<{ id: AiExpansionMode; label: string; desc: string }> = [
+  { id: 'proof', label: 'Chứng minh công thức', desc: 'Từ nguyên lí đầu tiên & giải tích' },
+  { id: 'ipho', label: 'Mở rộng HSG / IPhO', desc: 'Kỹ thuật giải nâng cao & bài mẫu' },
+  { id: 'university', label: 'Góc nhìn Đại học / Hiện đại', desc: 'Giới hạn mô hình & vật lí thế kỷ XXI' },
+];
+
 export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
   lessons,
   bookmarkedIds,
   completedIds,
+  geminiConfig,
+  onOpenAiSettings,
   onToggleBookmark,
   onToggleCompleted,
   onGoToExams,
 }) => {
-  const [gradeFilter, setGradeFilter] = useState<GradeFilter>('all');
+  const [topSection, setTopSection] = useState<TopSection>('encyclopedia');
+  const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
+  const [gradeFilter, setGradeFilter] = useState<GradeSubFilter>('all');
+  const [domainFilter, setDomainFilter] = useState<PhysicsDomainId | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(lessons[0]?.id ?? '');
   const [openSolutions, setOpenSolutions] = useState<Record<string, boolean>>({});
   const [copiedFormulaId, setCopiedFormulaId] = useState<string | null>(null);
+
+  // AI Biên soạn mở rộng state (có cache localStorage)
+  const [aiExpandMode, setAiExpandMode] = useState<AiExpansionMode>('proof');
+  const [aiExpandLoading, setAiExpandLoading] = useState(false);
+  const [aiExpandError, setAiExpandError] = useState('');
+  const [aiExpandFallbackNotice, setAiExpandFallbackNotice] = useState('');
+  const [cachedExpansion, setCachedExpansion] = useState<AiLessonExpansionEntry | null>(null);
 
   const handleCopyLatex = (formulaId: string, latex: string) => {
     navigator.clipboard?.writeText(`$$${latex}$$`);
@@ -59,50 +103,41 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
   const filteredLessons = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return lessons.filter((lesson) => {
-      if (gradeFilter === 'bookmarked' && !bookmarkedIds.includes(lesson.id)) {
+      const lessonLevel: KnowledgeLevel = lesson.level ?? 'thpt';
+      const lessonDomain: PhysicsDomainId = lesson.domainId ?? 'classical-mechanics';
+
+      if (levelFilter === 'bookmarked' && !bookmarkedIds.includes(lesson.id)) return false;
+      if (levelFilter !== 'all' && levelFilter !== 'bookmarked' && lessonLevel !== levelFilter) {
         return false;
       }
-      if (typeof gradeFilter === 'number' && lesson.grade !== gradeFilter) {
-        return false;
-      }
+      if (gradeFilter !== 'all' && lesson.grade !== gradeFilter) return false;
+      if (domainFilter !== 'all' && lessonDomain !== domainFilter) return false;
+
       if (!q) return true;
+      const domainName = PHYSICS_DOMAIN_MAP[lessonDomain]?.name || '';
       const hay = [
         lesson.title,
         lesson.chapterTitle,
         lesson.summary,
+        domainName,
         ...lesson.tags,
+        ...(lesson.applicableConditions || []),
         ...lesson.formulas.map((f) => `${f.name} ${f.latex}`),
       ]
         .join(' ')
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [lessons, gradeFilter, searchQuery, bookmarkedIds]);
+  }, [lessons, levelFilter, gradeFilter, domainFilter, searchQuery, bookmarkedIds]);
 
-  // Group filtered lessons by Grade -> Chapter
-  const groupedByGrade = useMemo(() => {
-    const grades: Grade[] = [10, 11, 12];
-    return grades
-      .map((grade) => {
-        const gradeLessons = filteredLessons.filter((l) => l.grade === grade);
-        const chapterMap = new Map<string, { chapterTitle: string; lessons: Lesson[] }>();
-        for (const lesson of gradeLessons) {
-          const existing = chapterMap.get(lesson.chapterId);
-          if (existing) {
-            existing.lessons.push(lesson);
-          } else {
-            chapterMap.set(lesson.chapterId, {
-              chapterTitle: lesson.chapterTitle,
-              lessons: [lesson],
-            });
-          }
-        }
-        return {
-          grade,
-          chapters: Array.from(chapterMap.values()),
-        };
-      })
-      .filter((g) => g.chapters.length > 0);
+  // Group filtered lessons by the 12 Global Physics Domains
+  const groupedByDomain = useMemo(() => {
+    return PHYSICS_DOMAINS.map((domain) => {
+      const domainLessons = filteredLessons.filter(
+        (l) => (l.domainId ?? 'classical-mechanics') === domain.id,
+      );
+      return { domain, lessons: domainLessons };
+    }).filter((g) => g.lessons.length > 0);
   }, [filteredLessons]);
 
   const activeLesson = useMemo(() => {
@@ -114,466 +149,741 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
     );
   }, [filteredLessons, lessons, selectedLessonId]);
 
+  // Load cached AI expansion whenever activeLesson or aiExpandMode changes
+  useEffect(() => {
+    if (!activeLesson) {
+      setCachedExpansion(null);
+      return;
+    }
+    setCachedExpansion(aiLessonExpansionCache.get(activeLesson.id, aiExpandMode));
+    setAiExpandError('');
+    setAiExpandFallbackNotice('');
+  }, [activeLesson, aiExpandMode]);
+
+  const handleRunAiExpansion = async (forceRefresh = false) => {
+    if (!activeLesson) return;
+    setAiExpandError('');
+    setAiExpandFallbackNotice('');
+
+    if (!forceRefresh) {
+      const existing = aiLessonExpansionCache.get(activeLesson.id, aiExpandMode);
+      if (existing) {
+        setCachedExpansion(existing);
+        return;
+      }
+    }
+
+    if (!geminiConfig.apiKey.trim()) {
+      setAiExpandError(
+        'Chưa nhập Gemini API Key. Hãy bấm "Cài đặt API Key" để kích hoạt tính năng AI Biên soạn mở rộng.',
+      );
+      return;
+    }
+
+    setAiExpandLoading(true);
+    try {
+      const res = await geminiAiService.expandLesson(geminiConfig, activeLesson, aiExpandMode);
+      setCachedExpansion(res.entry);
+      if (res.fallbackFrom) {
+        setAiExpandFallbackNotice(
+          `Model "${res.fallbackFrom}" chưa mở trên key này → đã tự động chuyển sang "${res.entry.modelUsed}".`,
+        );
+      }
+    } catch (err) {
+      setAiExpandError(err instanceof Error ? err.message : 'Không thể biên soạn mở rộng bằng AI.');
+    } finally {
+      setAiExpandLoading(false);
+    }
+  };
+
   const toggleExampleSolution = (exId: string) => {
     setOpenSolutions((prev) => ({ ...prev, [exId]: !prev[exId] }));
   };
 
+  const levelCounts = useMemo(() => {
+    return {
+      thpt: lessons.filter((l) => (l.level ?? 'thpt') === 'thpt').length,
+      olympiad: lessons.filter((l) => l.level === 'olympiad').length,
+      modern: lessons.filter((l) => l.level === 'modern').length,
+    };
+  }, [lessons]);
+
   return (
     <div className="space-y-6">
-      {/* Header & Controls */}
+      {/* Header & Top Mode Switcher */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 mb-1.5">
+            <Globe2 className="w-3.5 h-3.5" />
+            12 Đại chuyên ngành · THPT GDPT 2018 → IPhO/AP → Vật lí Hiện đại
+          </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Kho kiến thức &amp; Công thức Vật lí
+            Bách khoa Toàn thư Vật lí Thế giới
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Hệ thống hóa theo chương trình GDPT mới (Lớp 10, 11, 12) · Công thức LaTeX sắc nét &amp; đơn vị chuẩn SI.
+            Hệ thống hóa công thức chuẩn KaTeX, điều kiện áp dụng mô hình, AI biên soạn mở rộng &amp; Bộ công cụ tra cứu CODATA 2022.
           </p>
         </div>
 
-        {/* Search Input */}
-        <div className="relative w-full lg:w-80">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm bài học, từ khóa, công thức..."
-            className="w-full pl-10 pr-9 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              aria-label="Xóa từ khóa"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+        {/* Top Switch: Encyclopedia vs Physics Toolkit */}
+        <div className="inline-flex items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs shrink-0 self-start lg:self-auto">
+          <button
+            type="button"
+            onClick={() => setTopSection('encyclopedia')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              topSection === 'encyclopedia'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            12 Chuyên ngành ({lessons.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSection('toolkit')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              topSection === 'toolkit'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Wrench className="w-4 h-4" />
+            Physics Toolkit
+          </button>
         </div>
       </div>
 
-      {/* Filter Pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: 'all', label: `Tất cả (${lessons.length})` },
-            { id: 10, label: 'Vật lí 10' },
-            { id: 11, label: 'Vật lí 11' },
-            { id: 12, label: 'Vật lí 12' },
-            { id: 'bookmarked', label: `Đã đánh dấu (${bookmarkedIds.length})` },
-            { id: 'constants', label: `Bảng hằng số SI (${PHYSICS_CONSTANTS.length})` },
-          ] as Array<{ id: GradeFilter; label: string }>
-        ).map((pill) => {
-          const active = gradeFilter === pill.id;
-          return (
-            <button
-              key={String(pill.id)}
-              type="button"
-              onClick={() => setGradeFilter(pill.id)}
-              className={`px-3.5 py-1.5 rounded-full text-xs sm:text-sm font-semibold border transition-all cursor-pointer ${
-                active
-                  ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm shadow-indigo-500/25'
-                  : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-indigo-400'
-              }`}
-            >
-              {pill.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Bảng Hằng số Vật lí chuẩn SI */}
-      {gradeFilter === 'constants' ? (
-        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-r from-indigo-50/70 to-sky-50/50 dark:from-indigo-950/30 dark:to-slate-900">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              Bảng Hằng số Vật lí cơ bản (Hệ SI)
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
-              Tra cứu nhanh các hằng số phổ biến dùng trong đề thi Tốt nghiệp THPT và bài tập Vật lí 10, 11, 12.
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs sm:text-sm border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 text-left text-slate-600 dark:text-slate-300">
-                  <th className="py-3 px-4 font-bold">Kí hiệu</th>
-                  <th className="py-3 px-4 font-bold">Tên hằng số</th>
-                  <th className="py-3 px-4 font-bold">Giá trị chuẩn SI</th>
-                  <th className="py-3 px-4 font-bold">Nhóm kiến thức</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                {PHYSICS_CONSTANTS.filter((c) => {
-                  const q = searchQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return `${c.name} ${c.symbolLatex} ${c.valueLatex} ${c.category} ${c.note || ''}`
-                    .toLowerCase()
-                    .includes(q);
-                }).map((item) => (
-                  <tr
-                    key={item.id}
-                    className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+      {/* ================= PHYSICS TOOLKIT VIEW ================= */}
+      {topSection === 'toolkit' ? (
+        <PhysicsToolkitPanel />
+      ) : (
+        <>
+          {/* Search + Tier Filter Bar */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 shadow-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+              {/* Search Input */}
+              <div className="lg:col-span-5 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm chuyên đề, công thức (Maxwell, Schrödinger, Lagrange, Carnot...)"
+                  className="w-full pl-10 pr-9 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label="Xóa từ khóa"
                   >
-                    <td className="py-3 px-4 font-bold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
-                      <MathRenderer latex={item.symbolLatex} />
-                    </td>
-                    <td className="py-3 px-4 text-slate-800 dark:text-slate-100">
-                      <div className="font-semibold">{item.name}</div>
-                      {item.note && (
-                        <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          <MathRenderer text={item.note} />
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Domain Dropdown */}
+              <div className="lg:col-span-4">
+                <select
+                  value={domainFilter}
+                  onChange={(e) => setDomainFilter(e.target.value as PhysicsDomainId | 'all')}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                >
+                  <option value="all">Tất cả 12 Đại chuyên ngành Vật lí</option>
+                  {PHYSICS_DOMAINS.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Grade Sub-filter */}
+              <div className="lg:col-span-3">
+                <select
+                  value={String(gradeFilter)}
+                  onChange={(e) =>
+                    setGradeFilter(
+                      e.target.value === 'all' ? 'all' : (Number(e.target.value) as Grade),
+                    )
+                  }
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                >
+                  <option value="all">Mọi khối lớp liên quan</option>
+                  <option value="10">Gắn với Vật lí 10</option>
+                  <option value="11">Gắn với Vật lí 11</option>
+                  <option value="12">Gắn với Vật lí 12</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Academic Level Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { id: 'all', label: `Tất cả phân tầng (${lessons.length})` },
+                  { id: 'thpt', label: `THPT GDPT 2018 (${levelCounts.thpt})` },
+                  { id: 'olympiad', label: `Bồi dưỡng HSG / IPhO / AP (${levelCounts.olympiad})` },
+                  { id: 'modern', label: `Đại học & Vật lí hiện đại (${levelCounts.modern})` },
+                  { id: 'bookmarked', label: `Đã đánh dấu (${bookmarkedIds.length})` },
+                ] as Array<{ id: LevelFilter; label: string }>
+              ).map((pill) => {
+                const active = levelFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setLevelFilter(pill.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                      active
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Main Two-Column Encyclopedia Layout */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Sidebar: 12 Global Physics Domains Tree */}
+            <aside className="lg:col-span-4 space-y-3 max-h-[calc(100vh-140px)] lg:sticky lg:top-20 overflow-y-auto pr-1">
+              {groupedByDomain.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center bg-white dark:bg-slate-900">
+                  <BookOpen className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+                  <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    Không tìm thấy bài học phù hợp
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Thử bỏ bớt bộ lọc phân tầng hoặc đổi từ khóa tìm kiếm.
+                  </p>
+                </div>
+              ) : (
+                groupedByDomain.map(({ domain, lessons: domainLessons }) => (
+                  <div
+                    key={domain.id}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-2xs"
+                  >
+                    <div className="px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100 leading-snug">
+                          {domain.name}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${domain.accentClass}`}
+                        >
+                          {domainLessons.length} bài
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-1">
+                        {domain.subtitle}
+                      </p>
+                    </div>
+
+                    <div className="p-2 space-y-1">
+                      {domainLessons.map((lesson) => {
+                        const isSelected = activeLesson?.id === lesson.id;
+                        const isBookmarked = bookmarkedIds.includes(lesson.id);
+                        const isDone = completedIds.includes(lesson.id);
+                        const lvlMeta = KNOWLEDGE_LEVEL_META[lesson.level ?? 'thpt'];
+                        return (
+                          <button
+                            key={lesson.id}
+                            type="button"
+                            onClick={() => setSelectedLessonId(lesson.id)}
+                            className={`w-full text-left px-3 py-2.5 rounded-xl flex items-start justify-between gap-2 transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="text-xs sm:text-sm font-semibold leading-snug line-clamp-2">
+                                {lesson.title}
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded border font-bold ${lvlMeta.badgeClass}`}
+                                >
+                                  {lvlMeta.shortLabel}
+                                </span>
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {lesson.formulas.length} công thức
+                                </span>
+                                {isDone && (
+                                  <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-semibold">
+                                    <CheckCircle2 className="w-3 h-3" /> Đã học
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                              {isBookmarked && (
+                                <Bookmark className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
+                              )}
+                              <ChevronRight className="w-4 h-4 opacity-50" />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
+            </aside>
+
+            {/* Right Content: Academic Article Detail */}
+            <section className="lg:col-span-8">
+              {activeLesson ? (
+                <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+                  {/* Lesson Banner Header */}
+                  <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-br from-indigo-50/70 via-white to-sky-50/50 dark:from-indigo-950/30 dark:via-slate-900 dark:to-slate-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeLesson.domainId && PHYSICS_DOMAIN_MAP[activeLesson.domainId] && (
+                          <span
+                            className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                              PHYSICS_DOMAIN_MAP[activeLesson.domainId].accentClass
+                            }`}
+                          >
+                            {PHYSICS_DOMAIN_MAP[activeLesson.domainId].shortName}
+                          </span>
+                        )}
+                        <span
+                          className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                            KNOWLEDGE_LEVEL_META[activeLesson.level ?? 'thpt'].badgeClass
+                          }`}
+                        >
+                          {KNOWLEDGE_LEVEL_META[activeLesson.level ?? 'thpt'].label}
+                        </span>
+                        <span
+                          className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${
+                            GRADE_BADGE_STYLES[activeLesson.grade]
+                          }`}
+                        >
+                          Vật lí {activeLesson.grade}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onToggleCompleted(activeLesson.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                            completedIds.includes(activeLesson.id)
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          {completedIds.includes(activeLesson.id) ? 'Đã hoàn thành' : 'Đánh dấu đã học'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => onToggleBookmark(activeLesson.id)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
+                            bookmarkedIds.includes(activeLesson.id)
+                              ? 'bg-amber-500 text-white border-amber-500'
+                              : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                          }`}
+                        >
+                          <Bookmark
+                            className={`w-3.5 h-3.5 ${
+                              bookmarkedIds.includes(activeLesson.id) ? 'fill-current' : ''
+                            }`}
+                          />
+                          {bookmarkedIds.includes(activeLesson.id) ? 'Đã lưu' : 'Lưu bài'}
+                        </button>
+
+                        {onGoToExams && (
+                          <button
+                            type="button"
+                            onClick={onGoToExams}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-all cursor-pointer"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" />
+                            Bài tập thực hành
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {activeLesson.chapterTitle}
+                    </div>
+                    <h2 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white leading-snug">
+                      {activeLesson.title}
+                    </h2>
+                    <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-slate-700 dark:text-slate-300">
+                      <MathRenderer text={activeLesson.summary} />
+                    </p>
+                  </div>
+
+                  <div className="p-5 sm:p-6 space-y-7">
+                    {/* 1. Bản chất vật lí & Kiến thức trọng tâm */}
+                    <div>
+                      <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white mb-3">
+                        <Sparkles className="w-4 h-4 text-indigo-500" />
+                        Tóm tắt bản chất vật lí &amp; Lý thuyết trọng tâm
+                      </h3>
+                      <ul className="space-y-2">
+                        {activeLesson.keyPoints.map((pt, i) => (
+                          <li
+                            key={i}
+                            className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3.5 py-2.5 border border-slate-100 dark:border-slate-800"
+                          >
+                            <span className="mt-0.5 w-5 h-5 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0">
+                              {i + 1}
+                            </span>
+                            <span>
+                              <MathRenderer text={pt} />
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* 2. Bảng công thức chuẩn LaTeX & đơn vị SI */}
+                    <div>
+                      <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white mb-3">
+                        <BookOpen className="w-4 h-4 text-sky-500" />
+                        Hệ thống công thức tổng quát &amp; Hệ quả chuẩn SI
+                      </h3>
+                      <div className="space-y-4">
+                        {activeLesson.formulas.map((formula) => (
+                          <div
+                            key={formula.id}
+                            className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+                          >
+                            <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                                <MathRenderer text={formula.name} />
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyLatex(formula.id, formula.latex)}
+                                  title="Sao chép mã LaTeX để dán vào đề thi hoặc bài tự luận"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                                >
+                                  {copiedFormulaId === formula.id ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-emerald-500" /> Đã chép LaTeX
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" /> Chép LaTeX
+                                    </>
+                                  )}
+                                </button>
+                                <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
+                                  SI
+                                </span>
+                              </div>
+                            </div>
+                            <div className="p-4 bg-white dark:bg-slate-900">
+                              <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 px-3 sm:px-4 py-3 text-center text-slate-900 dark:text-white">
+                                <MathRenderer latex={formula.latex} block />
+                              </div>
+                              {formula.note && (
+                                <p className="mt-2.5 text-xs text-indigo-700 dark:text-indigo-300 italic">
+                                  * <MathRenderer text={formula.note} />
+                                </p>
+                              )}
+
+                              {/* Variables Table */}
+                              <div className="mt-3 overflow-x-auto">
+                                <table className="w-full text-xs sm:text-sm border-collapse">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
+                                      <th className="py-1.5 pr-3 font-semibold">Kí hiệu</th>
+                                      <th className="py-1.5 pr-3 font-semibold">Ý nghĩa đại lượng</th>
+                                      <th className="py-1.5 font-semibold text-right">Đơn vị SI</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                                    {formula.variables.map((v, idx) => (
+                                      <tr key={idx}>
+                                        <td className="py-2 pr-3 font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
+                                          <MathRenderer latex={v.symbol} />
+                                        </td>
+                                        <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">
+                                          <MathRenderer text={v.meaning} />
+                                        </td>
+                                        <td className="py-2 text-right font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                                          <MathRenderer text={v.unit} />
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 3. Điều kiện áp dụng & Giới hạn mô hình */}
+                    {activeLesson.applicableConditions &&
+                      activeLesson.applicableConditions.length > 0 && (
+                        <div className="rounded-2xl border border-sky-200 dark:border-sky-500/30 bg-sky-50/70 dark:bg-sky-500/10 p-4 sm:p-5">
+                          <h3 className="flex items-center gap-2 text-sm sm:text-base font-bold text-sky-900 dark:text-sky-300 mb-2.5">
+                            <ShieldCheck className="w-4 h-4 shrink-0" />
+                            Điều kiện áp dụng &amp; Giới hạn mô hình vật lí
+                          </h3>
+                          <ul className="space-y-2 list-disc list-inside text-sm text-sky-950/90 dark:text-sky-100/90 leading-relaxed">
+                            {activeLesson.applicableConditions.map((cond, idx) => (
+                              <li key={idx}>
+                                <MathRenderer text={cond} />
+                              </li>
+                            ))}
+                          </ul>
                         </div>
                       )}
-                    </td>
-                    <td className="py-3 px-4 text-slate-900 dark:text-white whitespace-nowrap">
-                      <MathRenderer latex={item.valueLatex} />
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                        {item.category}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-      /* Main Two-Column Layout */
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Sidebar: Grade -> Chapter -> Lesson Tree */}
-        <aside className="lg:col-span-4 space-y-4">
-          {groupedByGrade.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center bg-white dark:bg-slate-900">
-              <BookOpen className="w-8 h-8 text-slate-400 mx-auto mb-2" />
-              <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                Không tìm thấy bài học phù hợp
-              </p>
-              <p className="text-xs text-slate-500 mt-1">
-                Thử đổi từ khóa tìm kiếm hoặc bộ lọc khối lớp.
-              </p>
-            </div>
-          ) : (
-            groupedByGrade.map((group) => (
-              <div
-                key={group.grade}
-                className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xs"
-              >
-                <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                    Khối lớp {group.grade}
-                  </span>
-                  <span
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${GRADE_BADGE_STYLES[group.grade]}`}
-                  >
-                    {group.chapters.reduce((s, c) => s + c.lessons.length, 0)} bài
-                  </span>
-                </div>
 
-                <div className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {group.chapters.map((chapter) => (
-                    <div key={chapter.chapterTitle} className="p-2">
-                      <div className="px-2.5 py-1.5 text-xs font-bold text-slate-500 dark:text-slate-400">
-                        {chapter.chapterTitle}
-                      </div>
-                      <div className="space-y-1">
-                        {chapter.lessons.map((lesson) => {
-                          const isSelected = activeLesson?.id === lesson.id;
-                          const isBookmarked = bookmarkedIds.includes(lesson.id);
-                          const isDone = completedIds.includes(lesson.id);
+                    {/* 4. Lưu ý tránh sai sót */}
+                    <div className="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-4 sm:p-5">
+                      <h3 className="flex items-center gap-2 text-sm sm:text-base font-bold text-amber-900 dark:text-amber-300 mb-2.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        Lưu ý tránh sai sót thường gặp
+                      </h3>
+                      <ul className="space-y-2 list-disc list-inside text-sm text-amber-950/90 dark:text-amber-200/90 leading-relaxed">
+                        {activeLesson.pitfalls.map((pitfall, idx) => (
+                          <li key={idx}>
+                            <MathRenderer text={pitfall} />
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {/* 5. Ví dụ minh họa */}
+                    <div>
+                      <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white mb-3">
+                        <Lightbulb className="w-4 h-4 text-emerald-500" />
+                        Ví dụ minh họa có lời giải chi tiết
+                      </h3>
+                      <div className="space-y-3">
+                        {activeLesson.examples.map((ex) => {
+                          const isOpen = openSolutions[ex.id] ?? true;
                           return (
-                            <button
-                              key={lesson.id}
-                              type="button"
-                              onClick={() => setSelectedLessonId(lesson.id)}
-                              className={`w-full text-left px-3 py-2.5 rounded-xl flex items-start justify-between gap-2 transition-all cursor-pointer ${
-                                isSelected
-                                  ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 ring-1 ring-indigo-500/30'
-                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/70 text-slate-800 dark:text-slate-200'
-                              }`}
+                            <div
+                              key={ex.id}
+                              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4 sm:p-5"
                             >
-                              <div className="min-w-0 flex-1">
-                                <div className="text-sm font-semibold leading-snug line-clamp-2">
-                                  {lesson.title}
-                                </div>
-                                <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                                  <span>{lesson.formulas.length} công thức</span>
-                                  {isDone && (
-                                    <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-semibold">
-                                      <CheckCircle2 className="w-3 h-3" /> Đã học
-                                    </span>
+                              <div className="font-bold text-sm text-indigo-700 dark:text-indigo-300 mb-1.5">
+                                <MathRenderer text={ex.title} />
+                              </div>
+                              <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+                                <MathRenderer text={ex.problem} />
+                              </p>
+                              <div className="mt-3 flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                                  Đáp số: <MathRenderer text={ex.answer} />
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExampleSolution(ex.id)}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                                >
+                                  {isOpen ? (
+                                    <>
+                                      Ẩn lời giải <ChevronUp className="w-3.5 h-3.5" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      Xem lời giải chi tiết <ChevronDown className="w-3.5 h-3.5" />
+                                    </>
                                   )}
+                                </button>
+                              </div>
+                              {isOpen && (
+                                <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                                  <MathRenderer text={ex.solution} />
                                 </div>
-                              </div>
-                              <div className="flex items-center gap-1 shrink-0 pt-0.5">
-                                {isBookmarked && (
-                                  <Bookmark className="w-3.5 h-3.5 text-amber-500 fill-amber-500" />
-                                )}
-                                <ChevronRight className="w-4 h-4 opacity-50" />
-                              </div>
-                            </button>
+                              )}
+                            </div>
                           );
                         })}
                       </div>
                     </div>
-                  ))}
-                </div>
-              </div>
-            ))
-          )}
-        </aside>
 
-        {/* Right Content: Selected Lesson Detail */}
-        <section className="lg:col-span-8">
-          {activeLesson ? (
-            <article className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
-              {/* Lesson Banner Header */}
-              <div className="p-5 sm:p-6 border-b border-slate-200 dark:border-slate-800 bg-gradient-to-br from-indigo-50/70 via-white to-sky-50/50 dark:from-indigo-950/30 dark:via-slate-900 dark:to-slate-900">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`text-xs font-bold px-2.5 py-0.5 rounded-full border ${GRADE_BADGE_STYLES[activeLesson.grade]}`}
-                    >
-                      Vật lí {activeLesson.grade}
-                    </span>
-                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                      {activeLesson.chapterTitle}
-                    </span>
-                  </div>
+                    {/* 6. AI Biên soạn mở rộng (Chứng minh / IPhO / Đại học — cache localStorage) */}
+                    <div className="rounded-2xl border border-violet-200 dark:border-violet-500/30 bg-gradient-to-br from-violet-50/70 via-white to-indigo-50/50 dark:from-violet-950/25 dark:via-slate-900 dark:to-indigo-950/20 p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="flex items-center gap-2 text-sm sm:text-base font-extrabold text-violet-900 dark:text-violet-200">
+                            <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                            AI Biên soạn mở rộng (Lưu cache tự động)
+                          </h3>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                            Gọi Gemini AI chứng minh công thức từ nguyên lí đầu tiên hoặc mở rộng trình độ IPhO / Đại học.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onOpenAiSettings}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                        >
+                          <Settings className="w-3.5 h-3.5" />
+                          {geminiConfig.apiKey ? geminiConfig.model : 'Cài đặt API Key'}
+                        </button>
+                      </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onToggleCompleted(activeLesson.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                        completedIds.includes(activeLesson.id)
-                          ? 'bg-emerald-600 text-white border-emerald-600'
-                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-400'
-                      }`}
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {completedIds.includes(activeLesson.id) ? 'Đã hoàn thành' : 'Đánh dấu đã học'}
-                    </button>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {EXPANSION_MODES.map((m) => {
+                          const hasCache = Boolean(
+                            aiLessonExpansionCache.get(activeLesson.id, m.id),
+                          );
+                          const active = aiExpandMode === m.id;
+                          return (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => setAiExpandMode(m.id)}
+                              className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                                active
+                                  ? 'border-violet-600 bg-violet-100/70 dark:bg-violet-500/20 ring-1 ring-violet-500/30'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-violet-400'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-bold text-slate-900 dark:text-white">
+                                  {m.label}
+                                </span>
+                                {hasCache && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+                                    Đã lưu
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">{m.desc}</div>
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                    <button
-                      type="button"
-                      onClick={() => onToggleBookmark(activeLesson.id)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all cursor-pointer ${
-                        bookmarkedIds.includes(activeLesson.id)
-                          ? 'bg-amber-500 text-white border-amber-500'
-                          : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400'
-                      }`}
-                    >
-                      <Bookmark
-                        className={`w-3.5 h-3.5 ${bookmarkedIds.includes(activeLesson.id) ? 'fill-current' : ''}`}
-                      />
-                      {bookmarkedIds.includes(activeLesson.id) ? 'Đã lưu' : 'Lưu bài'}
-                    </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={aiExpandLoading}
+                          onClick={() => void handleRunAiExpansion(Boolean(cachedExpansion))}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:opacity-95 text-white text-xs sm:text-sm font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                        >
+                          {aiExpandLoading ? (
+                            <>
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                              Gemini AI đang biên soạn học thuật...
+                            </>
+                          ) : cachedExpansion ? (
+                            <>
+                              <RefreshCw className="w-4 h-4" />
+                              Biên soạn lại bằng AI
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="w-4 h-4" />
+                              AI Biên soạn mở rộng ngay
+                            </>
+                          )}
+                        </button>
 
+                        {cachedExpansion && !aiExpandLoading && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              aiLessonExpansionCache.remove(activeLesson.id, aiExpandMode);
+                              setCachedExpansion(null);
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-rose-400 hover:text-rose-600 dark:hover:text-rose-400 text-slate-600 dark:text-slate-300 text-xs font-semibold cursor-pointer"
+                            title="Xóa bản biên soạn đã lưu trong trình duyệt"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Xóa cache
+                          </button>
+                        )}
+
+                        {!geminiConfig.apiKey && (
+                          <button
+                            type="button"
+                            onClick={onOpenAiSettings}
+                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-800 dark:text-amber-200 text-xs font-bold cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            Nhập Gemini API Key
+                          </button>
+                        )}
+                      </div>
+
+                      {aiExpandError && (
+                        <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                          {aiExpandError}
+                        </div>
+                      )}
+
+                      {aiExpandFallbackNotice && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-xs text-amber-800 dark:text-amber-300">
+                          {aiExpandFallbackNotice}
+                        </div>
+                      )}
+
+                      {cachedExpansion && (
+                        <div className="rounded-xl border border-violet-200/80 dark:border-violet-800/70 bg-white dark:bg-slate-900 p-4 space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800 text-[11px] text-slate-500">
+                            <span className="font-bold text-violet-700 dark:text-violet-300">
+                              Bản biên soạn đã lưu cache cục bộ · Model:{' '}
+                              <span className="font-mono">{cachedExpansion.modelUsed}</span>
+                            </span>
+                            <span>
+                              {new Date(cachedExpansion.createdAt).toLocaleString('vi-VN')}
+                            </span>
+                          </div>
+                          <div className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
+                            <MathRenderer text={cachedExpansion.content} />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 7. Liên kết sang bài tập thực hành */}
                     {onGoToExams && (
-                      <button
-                        type="button"
-                        onClick={onGoToExams}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition-all cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        Luyện đề
-                      </button>
+                      <div className="rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/60 dark:bg-indigo-950/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <div className="text-sm font-extrabold text-indigo-950 dark:text-indigo-200">
+                            Củng cố kiến thức bằng bài tập thực hành
+                          </div>
+                          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                            {activeLesson.relatedTopic
+                              ? `Chuyên đề liên kết: ${activeLesson.relatedTopic} (Vật lí ${activeLesson.grade}) — luyện tập trắc nghiệm, đúng/sai, trả lời ngắn và tự luận.`
+                              : 'Chuyển sang phòng luyện đề để áp dụng ngay hệ thống công thức vừa học.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={onGoToExams}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-xs shrink-0 cursor-pointer"
+                        >
+                          <Play className="w-4 h-4 fill-current" />
+                          Làm bài tập thực hành
+                        </button>
+                      </div>
                     )}
                   </div>
+                </article>
+              ) : (
+                <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center text-slate-500">
+                  Chọn một bài học trong 12 Đại chuyên ngành ở bên trái để xem chi tiết.
                 </div>
-
-                <h2 className="mt-3 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white leading-snug">
-                  {activeLesson.title}
-                </h2>
-                <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-slate-700 dark:text-slate-300">
-                  <MathRenderer text={activeLesson.summary} />
-                </p>
-              </div>
-
-              <div className="p-5 sm:p-6 space-y-7">
-                {/* 1. Kiến thức trọng tâm */}
-                <div>
-                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white mb-3">
-                    <Sparkles className="w-4 h-4 text-indigo-500" />
-                    Tóm tắt lý thuyết trọng tâm
-                  </h3>
-                  <ul className="space-y-2">
-                    {activeLesson.keyPoints.map((pt, i) => (
-                      <li
-                        key={i}
-                        className="flex items-start gap-2.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-xl px-3.5 py-2.5 border border-slate-100 dark:border-slate-800"
-                      >
-                        <span className="mt-0.5 w-5 h-5 rounded-full bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center justify-center shrink-0">
-                          {i + 1}
-                        </span>
-                        <span>
-                          <MathRenderer text={pt} />
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* 2. Bảng công thức chuẩn LaTeX & đơn vị SI */}
-                <div>
-                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white mb-3">
-                    <BookOpen className="w-4 h-4 text-sky-500" />
-                    Hệ thống công thức &amp; Đại lượng chuẩn SI
-                  </h3>
-                  <div className="space-y-4">
-                    {activeLesson.formulas.map((formula) => (
-                      <div
-                        key={formula.id}
-                        className="rounded-2xl border border-slate-200 dark:border-slate-800 overflow-hidden"
-                      >
-                        <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                            {formula.name}
-                          </span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyLatex(formula.id, formula.latex)}
-                              title="Sao chép mã LaTeX để dán vào đề thi hoặc bài tự luận"
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-[11px] font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
-                            >
-                              {copiedFormulaId === formula.id ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-500" /> Đã chép LaTeX
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" /> Chép LaTeX
-                                </>
-                              )}
-                            </button>
-                            <span className="text-[11px] font-mono text-indigo-600 dark:text-indigo-400">
-                              SI
-                            </span>
-                          </div>
-                        </div>
-                        <div className="p-4 bg-white dark:bg-slate-900">
-                          <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 px-4 py-3 text-center text-slate-900 dark:text-white">
-                            <MathRenderer latex={formula.latex} block />
-                          </div>
-                          {formula.note && (
-                            <p className="mt-2.5 text-xs text-indigo-700 dark:text-indigo-300 italic">
-                              * <MathRenderer text={formula.note} />
-                            </p>
-                          )}
-
-                          {/* Variables Table */}
-                          <div className="mt-3 overflow-x-auto">
-                            <table className="w-full text-xs sm:text-sm border-collapse">
-                              <thead>
-                                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-slate-500 dark:text-slate-400">
-                                  <th className="py-1.5 pr-3 font-semibold">Kí hiệu</th>
-                                  <th className="py-1.5 pr-3 font-semibold">Ý nghĩa đại lượng</th>
-                                  <th className="py-1.5 font-semibold text-right">Đơn vị SI</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                                {formula.variables.map((v, idx) => (
-                                  <tr key={idx}>
-                                    <td className="py-2 pr-3 font-semibold text-indigo-700 dark:text-indigo-300 whitespace-nowrap">
-                                      <MathRenderer latex={v.symbol} />
-                                    </td>
-                                    <td className="py-2 pr-3 text-slate-700 dark:text-slate-300">
-                                      <MathRenderer text={v.meaning} />
-                                    </td>
-                                    <td className="py-2 text-right font-mono text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                                      {v.unit}
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 3. Lưu ý tránh sai sót */}
-                <div className="rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/70 dark:bg-amber-500/10 p-4 sm:p-5">
-                  <h3 className="flex items-center gap-2 text-sm sm:text-base font-bold text-amber-900 dark:text-amber-300 mb-2.5">
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                    Lưu ý tránh sai sót thường gặp
-                  </h3>
-                  <ul className="space-y-2 list-disc list-inside text-sm text-amber-950/90 dark:text-amber-200/90 leading-relaxed">
-                    {activeLesson.pitfalls.map((pitfall, idx) => (
-                      <li key={idx}>
-                        <MathRenderer text={pitfall} />
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* 4. Ví dụ minh họa */}
-                <div>
-                  <h3 className="flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white mb-3">
-                    <Lightbulb className="w-4 h-4 text-emerald-500" />
-                    Ví dụ minh họa có lời giải
-                  </h3>
-                  <div className="space-y-3">
-                    {activeLesson.examples.map((ex) => {
-                      const isOpen = openSolutions[ex.id] ?? true;
-                      return (
-                        <div
-                          key={ex.id}
-                          className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 p-4 sm:p-5"
-                        >
-                          <div className="font-bold text-sm text-indigo-700 dark:text-indigo-300 mb-1.5">
-                            {ex.title}
-                          </div>
-                          <p className="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                            <MathRenderer text={ex.problem} />
-                          </p>
-                          <div className="mt-3 flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                              Đáp số: <MathRenderer text={ex.answer} />
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => toggleExampleSolution(ex.id)}
-                              className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                            >
-                              {isOpen ? (
-                                <>
-                                  Ẩn lời giải <ChevronUp className="w-3.5 h-3.5" />
-                                </>
-                              ) : (
-                                <>
-                                  Xem lời giải chi tiết <ChevronDown className="w-3.5 h-3.5" />
-                                </>
-                              )}
-                            </button>
-                          </div>
-                          {isOpen && (
-                            <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-700 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
-                              <MathRenderer text={ex.solution} />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </article>
-          ) : (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center text-slate-500">
-              Chọn một bài học ở danh sách bên trái để xem chi tiết.
-            </div>
-          )}
-        </section>
-      </div>
+              )}
+            </section>
+          </div>
+        </>
       )}
     </div>
   );

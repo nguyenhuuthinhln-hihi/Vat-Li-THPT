@@ -1,6 +1,94 @@
-import type { Lesson } from '../types';
+import type { Lesson, PhysicsDomainId } from '../types';
 
-export const SAMPLE_LESSONS: Lesson[] = [
+const THPT_LESSON_META: Record<
+  string,
+  { domainId: PhysicsDomainId; relatedTopic: string; applicableConditions: string[] }
+> = {
+  'l10-c1-dong-hoc': {
+    domainId: 'classical-mechanics',
+    relatedTopic: 'Động học',
+    applicableConditions: [
+      'Các công thức $v = v_0 + at$, $d = v_0 t + \\frac{1}{2}at^2$ chỉ đúng khi gia tốc $\\vec{a} = \\text{const}$ (chuyển động thẳng biến đổi đều).',
+      'Sự rơi tự do lí tưởng bỏ qua lực cản không khí và độ cao rơi nhỏ hơn nhiều so với bán kính Trái Đất ($h \\ll R_{\\text{TĐ}}$) để $g \\approx \\text{const}$.',
+      'Vận tốc vật nhỏ hơn rất nhiều tốc độ ánh sáng ($v \\ll c$), thuộc giới hạn cơ học cổ điển.',
+    ],
+  },
+  'l10-c2-dong-luc-hoc': {
+    domainId: 'classical-mechanics',
+    relatedTopic: 'Động lực học',
+    applicableConditions: [
+      'Định luật I và II Newton chỉ nghiệm đúng trực tiếp trong hệ quy chiếu quán tính; trong hệ quy chiếu phi quán tính phải bổ sung lực quán tính $\\vec{F}_{\\text{qt}} = -m\\vec{a}_0$.',
+      'Dạng $\\vec{F} = m\\vec{a}$ áp dụng cho chất điểm hoặc khối tâm vật rắn có khối lượng $m$ không đổi ($v \\ll c$).',
+      'Định luật Hooke $F_{\\text{đh}} = k|\\Delta\\ell|$ chỉ đúng trong giới hạn đàn hồi của lò xo.',
+    ],
+  },
+  'l10-c3-nang-luong': {
+    domainId: 'classical-mechanics',
+    relatedTopic: 'Công – Năng lượng – Công suất',
+    applicableConditions: [
+      'Định luật bảo toàn cơ năng $W = W_{\\text{đ}} + W_t = \\text{const}$ chỉ áp dụng cho hệ kín không chịu tác dụng của lực không thế (như lực ma sát, lực cản không khí).',
+      'Biểu thức thế năng trọng trường $W_t = mgh$ đúng gần mặt đất ($h \\ll R_{\\text{TĐ}}$); ở quy mô thiên văn phải dùng $W_t = -G\\frac{Mm}{r}$.',
+    ],
+  },
+  'l11-c1-dao-dong-dieu-hoa': {
+    domainId: 'oscillations-waves',
+    relatedTopic: 'Dao động cơ',
+    applicableConditions: [
+      'Con lắc lò xo dao động điều hòa khi bỏ qua ma sát, lò xo nhẹ và biến dạng nằm trong giới hạn đàn hồi.',
+      'Con lắc đơn chỉ dao động điều hòa gần đúng khi góc lệch nhỏ ($\\alpha_0 \\le 10\\degree$, $\\sin\\alpha \\approx \\alpha$) và bỏ qua lực cản môi trường.',
+    ],
+  },
+  'l11-c2-song-co': {
+    domainId: 'oscillations-waves',
+    relatedTopic: 'Sóng cơ',
+    applicableConditions: [
+      'Sóng cơ chỉ truyền được trong môi trường vật chất đàn hồi (rắn, lỏng, khí), không truyền được trong chân không.',
+      'Điều kiện giao thoa ổn định: hai nguồn kết hợp phải có cùng tần số và hiệu số pha không đổi theo thời gian.',
+    ],
+  },
+  'l11-c3-dien-truong': {
+    domainId: 'electromagnetism',
+    relatedTopic: 'Điện trường',
+    applicableConditions: [
+      'Định luật Coulomb áp dụng cho hai điện tích điểm đứng yên trong chân không hoặc điện môi đồng chất, đẳng hướng, vô hạn.',
+      'Hệ thức $U = E \\cdot d$ chỉ áp dụng cho điện trường đều ($\\vec{E} = \\text{const}$).',
+    ],
+  },
+  'l11-c4-dong-dien': {
+    domainId: 'electromagnetism',
+    relatedTopic: 'Dòng điện không đổi',
+    applicableConditions: [
+      'Định luật Ohm cho đoạn mạch $I = U/R$ chỉ nghiệm đúng với vật dẫn tuyến tính (kim loại ở nhiệt độ không đổi); không áp dụng cho điốt bán dẫn hay chất khí.',
+      'Định luật Ohm toàn mạch $I = \\frac{\\mathcal{E}}{R+r}$ áp dụng cho mạch điện một chiều không đổi chỉ chứa điện trở thuần.',
+    ],
+  },
+  'l12-c1-vat-li-nhiet': {
+    domainId: 'thermodynamics-statmech',
+    relatedTopic: 'Vật lí nhiệt',
+    applicableConditions: [
+      'Công thức $Q = mc\\Delta t$ chỉ áp dụng trong một pha duy nhất (không có sự chuyển thể) và nhiệt dung riêng $c$ coi là hằng số trong khoảng nhiệt độ xét.',
+      'Phương trình cân bằng nhiệt $Q_{\\text{tỏa}} = Q_{\\text{thu}}$ yêu cầu hệ cô lập nhiệt với môi trường bên ngoài.',
+    ],
+  },
+  'l12-c2-khi-li-tuong': {
+    domainId: 'thermodynamics-statmech',
+    relatedTopic: 'Khí lí tưởng',
+    applicableConditions: [
+      'Mô hình khí lí tưởng đúng gần đúng cho khí thực ở áp suất thấp và nhiệt độ cao (mật độ loãng, kích thước phân tử và lực hút Van der Waals không đáng kể).',
+      'Khi mật độ lớn hoặc gần điểm hóa lỏng phải dùng phương trình Van der Waals $\\left(p + \\frac{a n^2}{V^2}\\right)(V - nb) = nRT$.',
+    ],
+  },
+  'l12-c3-tu-truong': {
+    domainId: 'electromagnetism',
+    relatedTopic: 'Từ trường',
+    applicableConditions: [
+      'Công thức lực từ $F = BI\\ell\\sin\\alpha$ áp dụng cho đoạn dây dẫn thẳng đặt trong từ trường đều.',
+      'Định luật cảm ứng điện từ Faraday $e_c = -N\\dv{\\Phi}{t}$ đúng tổng quát cho mọi mạch kín đứng yên hoặc chuyển động trong từ trường biến thiên.',
+    ],
+  },
+};
+
+const RAW_SAMPLE_LESSONS: Lesson[] = [
   // ===================== LỚP 10 =====================
   {
     id: 'l10-c1-dong-hoc',
@@ -645,3 +733,14 @@ export const SAMPLE_LESSONS: Lesson[] = [
     tags: ['từ trường', 'lực từ', 'cảm ứng từ', 'từ thông', 'faraday', 'lenz', 'lớp 12'],
   },
 ];
+
+export const SAMPLE_LESSONS: Lesson[] = RAW_SAMPLE_LESSONS.map((lesson) => {
+  const meta = THPT_LESSON_META[lesson.id];
+  return {
+    ...lesson,
+    domainId: meta?.domainId ?? 'classical-mechanics',
+    level: 'thpt',
+    relatedTopic: meta?.relatedTopic,
+    applicableConditions: meta?.applicableConditions ?? [],
+  };
+});

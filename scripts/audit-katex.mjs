@@ -32,6 +32,7 @@ const PURE_LATEX_PROP_NAMES = new Set([
   'symbol',
   'symbolLatex',
   'valueLatex',
+  'notationLatex',
   'rawLatex',
 ]);
 
@@ -43,6 +44,8 @@ const TARGET_FILES_AND_DIRS = [
   path.join(ROOT_DIR, 'src', 'utils', 'examParser.ts'),
   path.join(ROOT_DIR, 'src', 'components', 'PhysicsMathToolbar.tsx'),
   path.join(ROOT_DIR, 'src', 'components', 'AiTutorWidget.tsx'),
+  path.join(ROOT_DIR, 'src', 'components', 'KnowledgeView.tsx'),
+  path.join(ROOT_DIR, 'src', 'components', 'PhysicsToolkitPanel.tsx'),
 ];
 
 function collectFiles(targets) {

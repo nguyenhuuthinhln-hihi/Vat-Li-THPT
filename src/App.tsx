@@ -15,8 +15,11 @@ import { Navbar } from './components/Navbar';
 import { StudentManagerView } from './components/StudentManagerView';
 import { SyncSettingsView } from './components/SyncSettingsView';
 import { WrongBookView } from './components/WrongBookView';
+import { ENCYCLOPEDIA_LESSONS } from './data/encyclopediaLessons';
 import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
+
+const ALL_LESSONS = [...SAMPLE_LESSONS, ...ENCYCLOPEDIA_LESSONS];
 import { firebaseSyncService } from './services/firebaseSync';
 import { geminiAiService, geminiConfigStorage } from './services/geminiAi';
 import { examDraftStorage, storageService } from './services/storage';
@@ -739,7 +742,7 @@ export const App: React.FC = () => {
                 currentUser={currentUser}
                 storage={storage}
                 personal={personal}
-                lessons={SAMPLE_LESSONS}
+                lessons={ALL_LESSONS}
                 syncState={syncState}
                 onNavigate={handleNavigate}
                 onViewAttemptDetail={handleViewAttemptDetail}
@@ -751,9 +754,11 @@ export const App: React.FC = () => {
 
             {activeTab === 'knowledge' && (
               <KnowledgeView
-                lessons={SAMPLE_LESSONS}
+                lessons={ALL_LESSONS}
                 bookmarkedIds={personal.bookmarkedLessonIds}
                 completedIds={personal.completedLessonIds}
+                geminiConfig={geminiConfig}
+                onOpenAiSettings={() => setShowAiSettings(true)}
                 onToggleBookmark={(lid) =>
                   setStorage((prev) => storageService.toggleBookmark(prev, currentUser.id, lid))
                 }

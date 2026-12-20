@@ -1,0 +1,268 @@
+export interface PeriodicElement {
+  z: number;
+  symbol: string;
+  name: string;
+  massU: number;
+  period: number;
+  group: number;
+  category: 'nonmetal' | 'noble' | 'alkali' | 'alkaline' | 'metalloid' | 'metal' | 'halogen' | 'actinide';
+  physicsNote?: string;
+}
+
+/**
+ * Các nguyên tố tiêu biểu trong Bảng tuần hoàn (Z = 1..36 + nguyên tố nặng trọng tâm Vật lí hạt nhân & chất rắn)
+ */
+export const PERIODIC_ELEMENTS: PeriodicElement[] = [
+  { z: 1, symbol: 'H', name: 'Hiđrô (Hydrogen)', massU: 1.0079, period: 1, group: 1, category: 'nonmetal', physicsNote: 'Quang phổ vạch Bohr, phản ứng nhiệt hạch D–T' },
+  { z: 2, symbol: 'He', name: 'Heli (Helium)', massU: 4.0026, period: 1, group: 18, category: 'noble', physicsNote: 'Hạt $\\alpha$ ($^4_2\\text{He}$), chất làm lạnh siêu dẫn ($4,2\\unit{K}$)' },
+  { z: 3, symbol: 'Li', name: 'Liti (Lithium)', massU: 6.941, period: 2, group: 1, category: 'alkali', physicsNote: 'Pin Li-ion, phản ứng tạo Triti $^6_3\\text{Li} + n$' },
+  { z: 4, symbol: 'Be', name: 'Beri (Beryllium)', massU: 9.0122, period: 2, group: 2, category: 'alkaline', physicsNote: 'Thí nghiệm Chadwick phát hiện neutron ($^9_4\\text{Be} + \\alpha$)' },
+  { z: 5, symbol: 'B', name: 'Bo (Boron)', massU: 10.811, period: 2, group: 13, category: 'metalloid', physicsNote: 'Tạp chất bán dẫn loại p, thanh hấp thụ neutron' },
+  { z: 6, symbol: 'C', name: 'Cacbon (Carbon)', massU: 12.011, period: 2, group: 14, category: 'nonmetal', physicsNote: 'Chuẩn đơn vị $u = \\frac{1}{12}m(^{12}\\text{C})$, định tuổi $^{14}\\text{C}$' },
+  { z: 7, symbol: 'N', name: 'Nitơ (Nitrogen)', massU: 14.007, period: 2, group: 15, category: 'nonmetal', physicsNote: 'Nitơ lỏng ($77\\unit{K}$) làm lạnh siêu dẫn nhiệt độ cao' },
+  { z: 8, symbol: 'O', name: 'Oxi (Oxygen)', massU: 15.999, period: 2, group: 16, category: 'nonmetal', physicsNote: 'Khí lưỡng nguyên tử $O_2$ trong nhiệt động lực học' },
+  { z: 9, symbol: 'F', name: 'Flo (Fluorine)', massU: 18.998, period: 2, group: 17, category: 'halogen' },
+  { z: 10, symbol: 'Ne', name: 'Neon', massU: 20.18, period: 2, group: 18, category: 'noble', physicsNote: 'Laser He–Ne bước sóng đỏ $632,8\\unit{nm}$' },
+  { z: 11, symbol: 'Na', name: 'Natri (Sodium)', massU: 22.99, period: 3, group: 1, category: 'alkali', physicsNote: 'Vạch kép vàng $589\\unit{nm}$, đồng vị phóng xạ $^{24}\\text{Na}$' },
+  { z: 12, symbol: 'Mg', name: 'Magie (Magnesium)', massU: 24.305, period: 3, group: 2, category: 'alkaline' },
+  { z: 13, symbol: 'Al', name: 'Nhôm (Aluminium)', massU: 26.982, period: 3, group: 13, category: 'metal', physicsNote: 'Nhiệt dung riêng $880\\unit{J/(kg\\cdot K)}$, dây dẫn nhẹ' },
+  { z: 14, symbol: 'Si', name: 'Silic (Silicon)', massU: 28.086, period: 3, group: 14, category: 'metalloid', physicsNote: 'Bán dẫn cốt lõi ($E_g \\approx 1,12\\unit{eV}$), vi mạch & pin mặt trời' },
+  { z: 15, symbol: 'P', name: 'Photpho (Phosphorus)', massU: 30.974, period: 3, group: 15, category: 'nonmetal', physicsNote: 'Tạp chất bán dẫn loại n, đồng vị $^{32}\\text{P}$' },
+  { z: 16, symbol: 'S', name: 'Lưu huỳnh (Sulfur)', massU: 32.065, period: 3, group: 16, category: 'nonmetal' },
+  { z: 17, symbol: 'Cl', name: 'Clo (Chlorine)', massU: 35.453, period: 3, group: 17, category: 'halogen' },
+  { z: 18, symbol: 'Ar', name: 'Argon', massU: 39.948, period: 3, group: 18, category: 'noble', physicsNote: 'Khí đơn nguyên tử chuẩn trong thí nghiệm khí lí tưởng' },
+  { z: 19, symbol: 'K', name: 'Kali (Potassium)', massU: 39.098, period: 4, group: 1, category: 'alkali', physicsNote: 'Kim loại kiềm có công thoát quang điện nhỏ' },
+  { z: 20, symbol: 'Ca', name: 'Canxi (Calcium)', massU: 40.078, period: 4, group: 2, category: 'alkaline' },
+  { z: 26, symbol: 'Fe', name: 'Sắt (Iron)', massU: 55.845, period: 4, group: 8, category: 'metal', physicsNote: '$^{56}\\text{Fe}$ thuộc nhóm hạt nhân bền vững nhất; vật liệu sắt từ' },
+  { z: 27, symbol: 'Co', name: 'Coban (Cobalt)', massU: 58.933, period: 4, group: 9, category: 'metal', physicsNote: 'Nguồn xạ trị gamma $^{60}\\text{Co}$ ($T = 5,27$ năm)' },
+  { z: 29, symbol: 'Cu', name: 'Đồng (Copper)', massU: 63.546, period: 4, group: 11, category: 'metal', physicsNote: 'Điện trở suất thấp ($1,7\\times 10^{-8}\\unit{\\Omega\\cdot m}$), $c = 380\\unit{J/(kg\\cdot K)}$' },
+  { z: 32, symbol: 'Ge', name: 'Gecmani (Germanium)', massU: 72.64, period: 4, group: 14, category: 'metalloid', physicsNote: 'Bán dẫn vùng cấm hẹp ($E_g \\approx 0,67\\unit{eV}$)' },
+  { z: 47, symbol: 'Ag', name: 'Bạc (Silver)', massU: 107.87, period: 5, group: 11, category: 'metal', physicsNote: 'Kim loại dẫn điện tốt nhất ở nhiệt độ phòng' },
+  { z: 53, symbol: 'I', name: 'Iốt (Iodine)', massU: 126.9, period: 5, group: 17, category: 'halogen', physicsNote: 'Đồng vị y học hạt nhân $^{131}\\text{I}$ ($T = 8$ ngày)' },
+  { z: 55, symbol: 'Cs', name: 'Xêsi (Cesium)', massU: 132.91, period: 6, group: 1, category: 'alkali', physicsNote: 'Đồng hồ nguyên tử định nghĩa giây ($\\Delta\\nu_{\\text{Cs}} = 9\\,192\\,631\\,770\\unit{Hz}$)' },
+  { z: 79, symbol: 'Au', name: 'Vàng (Gold)', massU: 196.97, period: 6, group: 11, category: 'metal', physicsNote: 'Thí nghiệm tán xạ lá vàng Rutherford (1911) phát hiện hạt nhân' },
+  { z: 80, symbol: 'Hg', name: 'Thủy ngân (Mercury)', massU: 200.59, period: 6, group: 12, category: 'metal', physicsNote: 'Chất siêu dẫn đầu tiên được phát hiện ($T_c = 4,15\\unit{K}$, Onnes 1911)' },
+  { z: 82, symbol: 'Pb', name: 'Chì (Lead)', massU: 207.2, period: 6, group: 14, category: 'metal', physicsNote: 'Sản phẩm bền cuối cùng của chuỗi phóng xạ Urani–Radi; vật liệu che chắn tia X/$\\gamma$' },
+  { z: 84, symbol: 'Po', name: 'Poloni (Polonium)', massU: 209, period: 6, group: 16, category: 'metal', physicsNote: 'Nguồn phóng xạ $\\alpha$ kinh điển $^{210}\\text{Po}$ ($T = 138$ ngày)' },
+  { z: 86, symbol: 'Rn', name: 'Radon', massU: 222, period: 6, group: 18, category: 'noble', physicsNote: 'Khí phóng xạ tự nhiên $^{222}\\text{Rn}$ ($T = 3,82$ ngày)' },
+  { z: 88, symbol: 'Ra', name: 'Radi (Radium)', massU: 226, period: 7, group: 2, category: 'alkaline', physicsNote: 'Đồng vị lịch sử $^{226}\\text{Ra}$ ($T \\approx 1600$ năm, Marie & Pierre Curie)' },
+  { z: 90, symbol: 'Th', name: 'Thori (Thorium)', massU: 232.04, period: 7, group: 4, category: 'actinide', physicsNote: 'Nhiên liệu hạt nhân tiềm năng $^{232}\\text{Th}$' },
+  { z: 92, symbol: 'U', name: 'Urani (Uranium)', massU: 238.03, period: 7, group: 6, category: 'actinide', physicsNote: '$^{235}\\text{U}$ phân hạch bằng neutron nhiệt trong lò phản ứng' },
+  { z: 94, symbol: 'Pu', name: 'Plutoni (Plutonium)', massU: 244, period: 7, group: 8, category: 'actinide', physicsNote: 'Đồng vị phân hạch $^{239}\\text{Pu}$ và nguồn nhiệt tàu vũ trụ $^{238}\\text{Pu}$' },
+];
+
+export interface NuclearIsotopeItem {
+  id: string;
+  notationLatex: string;
+  name: string;
+  z: number;
+  a: number;
+  massU: number;
+  halfLife: string;
+  decayMode: string;
+  examNote: string;
+}
+
+/**
+ * Dữ liệu hạt nhân & đồng vị phổ biến hay gặp trong đề thi THPT và HSG Vật lí
+ */
+export const COMMON_ISOTOPES: NuclearIsotopeItem[] = [
+  {
+    id: 'iso-p',
+    notationLatex: '^1_1\\text{p}',
+    name: 'Proton',
+    z: 1,
+    a: 1,
+    massU: 1.007276,
+    halfLife: 'Bền',
+    decayMode: '—',
+    examNote: 'Hạt nhân $^1_1\\text{H}$ (nguyên tử $^1_1\\text{H}$ có khối lượng $1,007825\\unit{u}$)',
+  },
+  {
+    id: 'iso-n',
+    notationLatex: '^1_0\\text{n}',
+    name: 'Neutron (tự do)',
+    z: 0,
+    a: 1,
+    massU: 1.008665,
+    halfLife: '10,2 phút',
+    decayMode: '$\\beta^-$',
+    examNote: 'Hạt không mang điện kích hoạt phản ứng phân hạch',
+  },
+  {
+    id: 'iso-h2',
+    notationLatex: '^2_1\\text{H} \\ (\\text{D})',
+    name: 'Đơteri (Deuterium)',
+    z: 1,
+    a: 2,
+    massU: 2.014102,
+    halfLife: 'Bền',
+    decayMode: '—',
+    examNote: 'Nhiên liệu phản ứng nhiệt hạch D–T ($\\varepsilon \\approx 1,11\\unit{MeV/nu}$)',
+  },
+  {
+    id: 'iso-h3',
+    notationLatex: '^3_1\\text{H} \\ (\\text{T})',
+    name: 'Triti (Tritium)',
+    z: 1,
+    a: 3,
+    massU: 3.016049,
+    halfLife: '12,32 năm',
+    decayMode: '$\\beta^-$',
+    examNote: 'Phản ứng D + T $\\to$ $^4\\text{He}$ + n tỏa $17,6\\unit{MeV}$',
+  },
+  {
+    id: 'iso-he4',
+    notationLatex: '^4_2\\text{He} \\ (\\alpha)',
+    name: 'Heli-4 (Hạt alpha)',
+    z: 2,
+    a: 4,
+    massU: 4.002603,
+    halfLife: 'Bền',
+    decayMode: '—',
+    examNote: 'Hạt nhân nhẹ rất bền ($E_{\\text{lk}} \\approx 28,3\\unit{MeV}$)',
+  },
+  {
+    id: 'iso-c12',
+    notationLatex: '^{12}_6\\text{C}',
+    name: 'Cacbon-12',
+    z: 6,
+    a: 12,
+    massU: 12.0,
+    halfLife: 'Bền',
+    decayMode: '—',
+    examNote: 'Định nghĩa chuẩn $1\\unit{u} = \\frac{1}{12}m(^{12}\\text{C})$',
+  },
+  {
+    id: 'iso-c14',
+    notationLatex: '^{14}_6\\text{C}',
+    name: 'Cacbon-14',
+    z: 6,
+    a: 14,
+    massU: 14.003242,
+    halfLife: '5730 năm',
+    decayMode: '$\\beta^-$',
+    examNote: 'Xác định niên đại cổ vật hữu cơ (khảo cổ học)',
+  },
+  {
+    id: 'iso-na24',
+    notationLatex: '^{24}_{11}\\text{Na}',
+    name: 'Natri-24',
+    z: 11,
+    a: 24,
+    massU: 23.990963,
+    halfLife: '15 giờ',
+    decayMode: '$\\beta^-, \\gamma$',
+    examNote: 'Đo lưu lượng máu & thể tích máu trong y học hạt nhân',
+  },
+  {
+    id: 'iso-p32',
+    notationLatex: '^{32}_{15}\\text{P}',
+    name: 'Photpho-32',
+    z: 15,
+    a: 32,
+    massU: 31.973907,
+    halfLife: '14,26 ngày',
+    decayMode: '$\\beta^-$',
+    examNote: 'Đánh dấu phóng xạ trong sinh học phân tử & nông nghiệp',
+  },
+  {
+    id: 'iso-fe56',
+    notationLatex: '^{56}_{26}\\text{Fe}',
+    name: 'Sắt-56',
+    z: 26,
+    a: 56,
+    massU: 55.934937,
+    halfLife: 'Bền',
+    decayMode: '—',
+    examNote: 'Đỉnh vùng hạt nhân bền vững ($\\varepsilon \\approx 8,79\\unit{MeV/nu}$)',
+  },
+  {
+    id: 'iso-co60',
+    notationLatex: '^{60}_{27}\\text{Co}',
+    name: 'Coban-60',
+    z: 27,
+    a: 60,
+    massU: 59.933817,
+    halfLife: '5,27 năm',
+    decayMode: '$\\beta^-, \\gamma$',
+    examNote: 'Nguồn tia $\\gamma$ xạ trị ung thư & khử trùng thiết bị',
+  },
+  {
+    id: 'iso-i131',
+    notationLatex: '^{131}_{53}\\text{I}',
+    name: 'Iốt-131',
+    z: 53,
+    a: 131,
+    massU: 130.906125,
+    halfLife: '8,02 ngày',
+    decayMode: '$\\beta^-, \\gamma$',
+    examNote: 'Chẩn đoán & điều trị bệnh tuyến giáp (hay gặp đề THPT)',
+  },
+  {
+    id: 'iso-cs137',
+    notationLatex: '^{137}_{55}\\text{Cs}',
+    name: 'Xêsi-137',
+    z: 55,
+    a: 137,
+    massU: 136.90709,
+    halfLife: '30,17 năm',
+    decayMode: '$\\beta^-, \\gamma$',
+    examNote: 'Sản phẩm phân hạch phổ biến, nguồn chuẩn hiệu chỉnh detector',
+  },
+  {
+    id: 'iso-po210',
+    notationLatex: '^{210}_{84}\\text{Po}',
+    name: 'Poloni-210',
+    z: 84,
+    a: 210,
+    massU: 209.982874,
+    halfLife: '138,4 ngày',
+    decayMode: '$\\alpha$',
+    examNote: 'Phân rã thành $^{206}_{82}\\text{Pb}$ bền (rất hay gặp bài tập tỉ số $N_{\\text{Pb}}/N_{\\text{Po}}$)',
+  },
+  {
+    id: 'iso-rn222',
+    notationLatex: '^{222}_{86}\\text{Rn}',
+    name: 'Radon-222',
+    z: 86,
+    a: 222,
+    massU: 222.017578,
+    halfLife: '3,82 ngày',
+    decayMode: '$\\alpha$',
+    examNote: 'Khí phóng xạ sinh ra từ phân rã $^{226}_{88}\\text{Ra}$',
+  },
+  {
+    id: 'iso-ra226',
+    notationLatex: '^{226}_{88}\\text{Ra}',
+    name: 'Radi-226',
+    z: 88,
+    a: 226,
+    massU: 226.02541,
+    halfLife: '1600 năm',
+    decayMode: '$\\alpha$',
+    examNote: 'Cơ sở định nghĩa đơn vị độ phóng xạ Curie ($1\\unit{Ci} \\approx 3,7\\times 10^{10}\\unit{Bq}$)',
+  },
+  {
+    id: 'iso-u235',
+    notationLatex: '^{235}_{92}\\text{U}',
+    name: 'Urani-235',
+    z: 92,
+    a: 235,
+    massU: 235.04393,
+    halfLife: '7,04 × 10⁸ năm',
+    decayMode: '$\\alpha$ / Phân hạch',
+    examNote: 'Mỗi phân hạch tỏa trung bình $\\approx 200\\unit{MeV}$',
+  },
+  {
+    id: 'iso-u238',
+    notationLatex: '^{238}_{92}\\text{U}',
+    name: 'Urani-238',
+    z: 92,
+    a: 238,
+    massU: 238.050788,
+    halfLife: '4,47 × 10⁹ năm',
+    decayMode: '$\\alpha$',
+    examNote: 'Xác định tuổi đá địa chất & tuổi Trái Đất (phân rã về $^{206}_{82}\\text{Pb}$)',
+  },
+];
