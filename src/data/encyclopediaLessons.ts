@@ -1,5 +1,6 @@
 import type { Lesson } from '../types';
 import { MECHANICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/mechanics';
+import { WAVES_OPTICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/waves-optics';
 
 /**
  * Bách khoa Toàn thư Vật lí Thế giới — 12 Đại chuyên ngành Vật lí
@@ -15,69 +16,9 @@ export const ENCYCLOPEDIA_LESSONS: Lesson[] = [
   ...MECHANICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
-  // 2. DAO ĐỘNG, SÓNG CƠ & ÂM HỌC (MỞ RỘNG)
+  // 2. DAO ĐỘNG, SÓNG CƠ & ÂM HỌC & 5. QUANG HỌC – QUANG TỬ (encyclopedia/waves-optics.ts)
   // =========================================================================
-  {
-    id: 'enc-2-am-hoc-doppler',
-    grade: 11,
-    domainId: 'oscillations-waves',
-    level: 'olympiad',
-    chapterId: 'enc-c2-acoustics',
-    chapterTitle: 'Dao động tắt dần, Cộng hưởng & Âm học',
-    title: 'Dao động tắt dần, Cưỡng bức, Cường độ âm & Hiệu ứng Doppler',
-    summary:
-      'Phân tích phương trình vi phân dao động có lực cản, hiện tượng cộng hưởng biên độ, thang đo mức cường độ âm đề-xi-ben và sự dịch chuyển tần số Doppler trong âm học.',
-    keyPoints: [
-      'Dao động tắt dần dưới lực cản tỉ lệ vận tốc $\\vec{F}_c = -b\\vec{v}$ có biên độ giảm theo hàm mũ $A(t) = A_0 e^{-\\beta t}$.',
-      'Cường độ âm giảm theo quy luật nghịch đảo bình phương khoảng cách từ nguồn điểm đẳng hướng: $I = \\frac{P}{4\\pi r^2}$.',
-      'Hiệu ứng Doppler làm tần số thu được tăng khi nguồn và máy thu tiến lại gần nhau, giảm khi ra xa nhau.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-2-1',
-        name: 'Phương trình dao động tắt dần & Cưỡng bức',
-        latex: '\\ddot{x} + 2\\beta\\dot{x} + \\omega_0^2 x = \\frac{F_0}{m}\\cos(\\Omega t) \\quad ; \\quad A(\\Omega) = \\frac{F_0 / m}{\\sqrt{(\\omega_0^2 - \\Omega^2)^2 + 4\\beta^2\\Omega^2}}',
-        variables: [
-          { symbol: '\\beta', meaning: 'Hệ số tắt dần ($\\beta = b / 2m$)', unit: 's⁻¹' },
-          { symbol: '\\omega_0', meaning: 'Tần số góc riêng của hệ', unit: 'rad/s' },
-          { symbol: '\\Omega', meaning: 'Tần số góc ngoại lực cưỡng bức', unit: 'rad/s' },
-        ],
-      },
-      {
-        id: 'f-enc-2-2',
-        name: 'Cường độ âm, Mức cường độ âm & Hiệu ứng Doppler',
-        latex: 'I = \\frac{P}{4\\pi r^2} \\quad ; \\quad L(\\text{dB}) = 10\\log_{10}\\left(\\frac{I}{I_0}\\right) \\quad ; \\quad f\' = f\\frac{v \\pm v_o}{v \\mp v_s}',
-        note: 'Ngưỡng nghe chuẩn $I_0 = 10^{-12}\\unit{W/m^2}$. Trong Doppler, dùng dấu trên khi lại gần và dấu dưới khi ra xa.',
-        variables: [
-          { symbol: 'I', meaning: 'Cường độ âm', unit: 'W/m²' },
-          { symbol: 'L', meaning: 'Mức cường độ âm', unit: 'dB' },
-          { symbol: 'v, v_o, v_s', meaning: 'Tốc độ truyền âm, máy thu (observer) và nguồn (source)', unit: 'm/s' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Công thức Doppler cổ điển chỉ áp dụng cho sóng cơ (có môi trường truyền dẫn xác định) khi $v_s < v$ (chuyển động cận âm).',
-      'Khi nguồn chuyển động siêu thanh ($v_s > v$), hình thành sóng xung kích hình nón Mach với $\\sin\\theta = \\frac{v}{v_s}$.',
-      'Biểu thức $I = \\frac{P}{4\\pi r^2}$ giả thiết nguồn âm điểm phát đẳng hướng và môi trường không hấp thụ năng lượng âm.',
-    ],
-    pitfalls: [
-      'Mức cường độ âm tăng thêm $10\\unit{dB}$ nghĩa là cường độ âm $I$ tăng gấp $10$ lần, KHÔNG phải tăng thêm $10$ đơn vị.',
-      'Đặt nhầm dấu $\\pm$ giữa tử số (máy thu) và mẫu số (nguồn) trong công thức Doppler.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-2-1',
-        title: 'Xe cứu thương phát còi tiến lại gần người đứng yên',
-        problem:
-          'Một xe cứu thương chạy với tốc độ $v_s = 20\\unit{m/s}$ tiến thẳng về phía người đứng yên ($v_o = 0$) và phát còi tần số $f = 640\\unit{Hz}$. Biết tốc độ âm trong không khí $v = 340\\unit{m/s}$. Tính tần số người đó nghe thấy.',
-        solution:
-          'Nguồn tiến lại gần máy thu đứng yên nên dùng dấu trừ ở mẫu số:\n$$f\' = f\\frac{v}{v - v_s} = 640 \\cdot \\frac{340}{340 - 20} = 640 \\cdot \\frac{340}{320} = 680\\unit{Hz}.$$',
-        answer: '$f\' = 680\\unit{Hz}$',
-      },
-    ],
-    relatedTopic: 'Sóng cơ',
-    tags: ['âm học', 'doppler', 'cộng hưởng', 'tắt dần', 'đề-xi-ben'],
-  },
+  ...WAVES_OPTICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
   // 3. NHIỆT ĐỘNG LỰC HỌC & VẬT LÍ THỐNG KÊ
@@ -263,129 +204,6 @@ export const ENCYCLOPEDIA_LESSONS: Lesson[] = [
     ],
     relatedTopic: 'Từ trường',
     tags: ['maxwell', 'sóng điện từ', 'poynting', 'dòng điện dịch', 'điện từ học'],
-  },
-
-  // =========================================================================
-  // 5. QUANG HỌC & QUANG TỬ HỌC
-  // =========================================================================
-  {
-    id: 'enc-5-quang-hinh',
-    grade: 11,
-    domainId: 'optics-photonics',
-    level: 'thpt',
-    chapterId: 'enc-c5-geometric',
-    chapterTitle: 'Quang hình học',
-    title: 'Khúc xạ ánh sáng, Phản xạ toàn phần, Lăng kính & Thấu kính mỏng',
-    summary:
-      'Xây dựng cơ sở của Quang hình học theo nguyên lí truyền thẳng và nguyên lí Fermat: định luật khúc xạ Snell–Descartes, điều kiện phản xạ toàn phần trong cáp quang và quy luật tạo ảnh qua thấu kính mỏng.',
-    keyPoints: [
-      'Khi ánh sáng truyền qua mặt phân cách hai môi trường trong suốt có chiết suất $n_1, n_2$, tia khúc xạ tuân theo định luật Snell: $n_1\\sin i = n_2\\sin r$.',
-      'Phản xạ toàn phần xảy ra khi ánh sáng đi từ môi trường chiết quang hơn sang kém chiết quang hơn ($n_1 > n_2$) với góc tới $i \\ge i_{\\text{gh}}$ ($\\sin i_{\\text{gh}} = n_2/n_1$) — nguyên lí cốt lõi của sợi cáp quang.',
-      'Thấu kính mỏng hội tụ ($f > 0$) và phân kì ($f < 0$) liên hệ vị trí vật–ảnh qua công thức Descartes và độ phóng đại tuyến tính $k = -d\'/d$.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-5-geo1',
-        name: 'Định luật khúc xạ Snell & Góc giới hạn phản xạ toàn phần',
-        latex: 'n_1\\sin i = n_2\\sin r \\quad ; \\quad \\sin i_{\\text{gh}} = \\frac{n_2}{n_1} \\ (n_1 > n_2) \\quad ; \\quad n = \\frac{c}{v}',
-        variables: [
-          { symbol: 'n_1, n_2', meaning: 'Chiết suất tuyệt đối của môi trường tới và môi trường khúc xạ', unit: 'không thứ nguyên' },
-          { symbol: 'i_{\\text{gh}}', meaning: 'Góc giới hạn phản xạ toàn phần', unit: 'rad / °' },
-        ],
-      },
-      {
-        id: 'f-enc-5-geo2',
-        name: 'Công thức Thấu kính mỏng, Độ tụ & Công thức nhà chế tạo thấu kính',
-        latex: '\\frac{1}{f} = \\frac{1}{d} + \\frac{1}{d\'} \\quad ; \\quad k = -\\frac{d\'}{d} \\quad ; \\quad D = \\frac{1}{f} = (n - 1)\\left(\\frac{1}{R_1} + \\frac{1}{R_2}\\right)',
-        note: 'Quy ước dấu: vật thật $d > 0$, ảnh thật $d\' > 0$ (ngược chiều, $k < 0$), ảnh ảo $d\' < 0$ (cùng chiều, $k > 0$).',
-        variables: [
-          { symbol: 'f, D', meaning: 'Tiêu cự (m) và độ tụ của thấu kính', unit: 'm ; dp (điốp)' },
-          { symbol: 'd, d\'', meaning: 'Khoảng cách đại số từ vật và ảnh đến quang tâm', unit: 'm' },
-          { symbol: 'k', meaning: 'Số phóng đại ảnh ($|k| = A\'B\'/AB$)', unit: 'không thứ nguyên' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Quang hình học chỉ đúng khi kích thước khe hở, thấu kính lớn hơn rất nhiều bước sóng ánh sáng ($a \\gg \\lambda$) để bỏ qua nhiễu xạ.',
-      'Công thức thấu kính mỏng $\\frac{1}{f} = \\frac{1}{d} + \\frac{1}{d\'}$ áp dụng trong điều kiện tương điểm gần trục (chùm tia cận trục, góc nghiêng nhỏ) và bề dày thấu kính không đáng kể.',
-    ],
-    pitfalls: [
-      'Khi tính độ tụ $D = 1/f$ bằng đơn vị điốp ($\\text{dp}$), bắt buộc đổi tiêu cự $f$ sang mét ($\\text{m}$).',
-      'Quên đổi dấu $f < 0$ đối với thấu kính phân kì hoặc dấu $d\' < 0$ khi đề bài cho ảnh ảo.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-5-geo1',
-        title: 'Xác định vị trí và tính chất ảnh qua thấu kính hội tụ',
-        problem:
-          'Đặt một vật sáng nhỏ $AB$ vuông góc trục chính trước thấu kính hội tụ tiêu cự $f = 20\\unit{cm}$, cách thấu kính $d = 30\\unit{cm}$. Xác định vị trí, tính chất và độ phóng đại của ảnh.',
-        solution:
-          'Áp dụng công thức thấu kính mỏng:\n$$\\frac{1}{d\'} = \\frac{1}{f} - \\frac{1}{d} = \\frac{1}{20} - \\frac{1}{30} = \\frac{1}{60} \\Rightarrow d\' = 60\\unit{cm} > 0 \\ (\\text{ảnh thật}).$$\nSố phóng đại: $k = -\\frac{d\'}{d} = -\\frac{60}{30} = -2$ (ảnh ngược chiều, cao gấp $2$ lần vật).',
-        answer: 'Ảnh thật cách thấu kính $60\\unit{cm}$, ngược chiều và cao gấp $2$ lần vật',
-      },
-    ],
-    relatedTopic: 'Sóng cơ',
-    tags: ['quang hình', 'khúc xạ', 'phản xạ toàn phần', 'thấu kính', 'cáp quang', 'quang học'],
-  },
-  {
-    id: 'enc-5-quang-hoc-laser',
-    grade: 11,
-    domainId: 'optics-photonics',
-    level: 'olympiad',
-    chapterId: 'enc-c5-optics',
-    chapterTitle: 'Quang hình, Quang học sóng, Phân cực & Laser',
-    title: 'Giao thoa Young, Nhiễu xạ cách tử, Phân cực ánh sáng & Nguyên lí Laser',
-    summary:
-      'Bao quát tính chất sóng và lượng tử của ánh sáng: từ định luật khúc xạ Snell, giao thoa khe Young, nhiễu xạ qua cách tử, phân cực Malus–Brewster đến khuếch đại ánh sáng bằng phát xạ cưỡng bức (Laser).',
-    keyPoints: [
-      'Thí nghiệm giao thoa khe Young chứng minh bản chất sóng của ánh sáng với khoảng vân $i = \\frac{\\lambda D}{a}$.',
-      'Cách tử nhiễu xạ tách ánh sáng đa sắc thành các bậc quang phổ sắc nét theo điều kiện $d\\sin\\theta = k\\lambda$.',
-      'Định luật Malus mô tả cường độ ánh sáng phân cực thẳng đi qua kính phân tích; góc Brewster tạo tia phản xạ phân cực toàn phần.',
-      'Laser hoạt động nhờ hiện tượng phát xạ cưỡng bức (Einstein) trong môi trường có sự đảo lộn mật độ trạng thái (population inversion) và buồng cộng hưởng quang học.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-5-1',
-        name: 'Khúc xạ Snell, Giao thoa Young & Nhiễu xạ cách tử',
-        latex: 'n_1\\sin i = n_2\\sin r \\quad ; \\quad i = \\frac{\\lambda D}{a} \\quad ; \\quad d\\sin\\theta = k\\lambda',
-        variables: [
-          { symbol: 'i', meaning: 'Khoảng vân giao thoa trên màn (trong Young)', unit: 'm' },
-          { symbol: 'a, D', meaning: 'Khoảng cách 2 khe và khoảng cách từ 2 khe đến màn', unit: 'm' },
-          { symbol: 'd', meaning: 'Chu kì cách tử nhiễu xạ', unit: 'm' },
-        ],
-      },
-      {
-        id: 'f-enc-5-2',
-        name: 'Phân cực Malus, Góc Brewster & Điều kiện cộng hưởng Laser',
-        latex: 'I = I_0 \\cos^2\\alpha \\quad ; \\quad \\tan i_B = \\frac{n_2}{n_1} \\quad ; \\quad L = m\\frac{\\lambda}{2n}',
-        variables: [
-          { symbol: '\\alpha', meaning: 'Góc giữa phương phân cực ánh sáng tới và trục kính phân tích', unit: 'rad' },
-          { symbol: 'i_B', meaning: 'Góc tới Brewster (tia phản xạ vuông góc tia khúc xạ)', unit: 'rad / °' },
-          { symbol: 'L', meaning: 'Chiều dài buồng cộng hưởng quang học Fabry–Pérot', unit: 'm' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Công thức khoảng vân $i = \\frac{\\lambda D}{a}$ là phép xấp xỉ góc nhỏ ($a \\ll D$ và $x \\ll D$); khi góc lớn phải dùng hiệu quang lộ chính xác $\\Delta d = a\\sin\\theta$.',
-      'Quang hình học chỉ là giới hạn khi bước sóng ánh sáng rất nhỏ hơn kích thước vật cản/khe hở ($\\lambda \\ll d$).',
-    ],
-    pitfalls: [
-      'Khi đưa toàn bộ hệ thí nghiệm Young vào chất lỏng chiết suất $n$, bước sóng giảm $n$ lần ($\\lambda\' = \\lambda/n$) nên khoảng vân cũng giảm $n$ lần.',
-      'Ánh sáng tự nhiên không phân cực đi qua bản phân cực lí tưởng đầu tiên bị giảm đúng một nửa cường độ ($I_1 = I_0/2$) trước khi áp dụng định luật Malus cho bản thứ hai.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-5-1',
-        title: 'Góc nhiễu xạ bậc 2 qua cách tử quang học',
-        problem:
-          'Chiếu chùm sáng đơn sắc bước sóng $\\lambda = 500\\unit{nm}$ vuông góc tới một cách tử có $500$ vạch trên $1\\unit{mm}$. Tính góc lệch của cực đại nhiễu xạ bậc $k = 2$.',
-        solution:
-          'Chu kì cách tử: $d = \\frac{1\\unit{mm}}{500} = 2\\times 10^{-6}\\unit{m} = 2000\\unit{nm}$.\nĐiều kiện cực đại bậc 2:\n$$\\sin\\theta_2 = \\frac{2\\lambda}{d} = \\frac{2 \\cdot 500}{2000} = 0,5 \\Rightarrow \\theta_2 = 30\\degree.$$',
-        answer: '$\\theta_2 = 30\\degree$',
-      },
-    ],
-    relatedTopic: 'Sóng cơ',
-    tags: ['quang học', 'giao thoa young', 'nhiễu xạ', 'phân cực', 'malus', 'laser'],
   },
 
   // =========================================================================
