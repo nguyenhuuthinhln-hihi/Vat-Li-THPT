@@ -6,6 +6,9 @@ import type {
   ExamDraft,
   ExamMode,
   ExamSecurityConfig,
+  ProblemOverride,
+  ProblemReport,
+  ProblemSubmission,
   Question,
   SharedAppData,
   ThemeMode,
@@ -74,6 +77,9 @@ export function createDefaultStorageData(): AppStorageData {
     examSecurityOverrides: {},
     examContestOverrides: {},
     attempts: [],
+    problemSubmissions: [],
+    problemOverrides: {},
+    problemReports: [],
     personalByUser: {},
   };
 }
@@ -162,6 +168,16 @@ function cleanupAndNormalizeStorage(raw: unknown): AppStorageData {
         ? (obj.examContestOverrides as Record<string, ExamContestConfig>)
         : {},
     attempts: cleanedAttempts,
+    problemSubmissions: Array.isArray(obj.problemSubmissions)
+      ? (obj.problemSubmissions as ProblemSubmission[])
+      : [],
+    problemOverrides:
+      obj.problemOverrides && typeof obj.problemOverrides === 'object'
+        ? (obj.problemOverrides as Record<string, ProblemOverride>)
+        : {},
+    problemReports: Array.isArray(obj.problemReports)
+      ? (obj.problemReports as ProblemReport[])
+      : [],
     personalByUser: cleanedPersonal,
   };
 }
@@ -235,6 +251,9 @@ export const storageService = {
       examSecurityOverrides: data.examSecurityOverrides,
       examContestOverrides: data.examContestOverrides,
       attempts: data.attempts.filter((a) => !isLegacyMockAttempt(a)),
+      problemSubmissions: data.problemSubmissions,
+      problemOverrides: data.problemOverrides,
+      problemReports: data.problemReports,
       updatedAt: new Date().toISOString(),
     };
   },
@@ -270,6 +289,16 @@ export const storageService = {
           ? shared.examContestOverrides
           : data.examContestOverrides,
       attempts: incomingAttempts,
+      problemSubmissions: Array.isArray(shared.problemSubmissions)
+        ? shared.problemSubmissions
+        : data.problemSubmissions,
+      problemOverrides:
+        shared.problemOverrides && typeof shared.problemOverrides === 'object'
+          ? shared.problemOverrides
+          : data.problemOverrides,
+      problemReports: Array.isArray(shared.problemReports)
+        ? shared.problemReports
+        : data.problemReports,
       currentUserId: currentUserStillValid ? data.currentUserId : null,
     };
     this.save(next);
@@ -808,6 +837,80 @@ export const storageService = {
         ...data.personalByUser,
         [userId]: { ...personal, wrongBook },
       },
+    };
+    this.save(next);
+    return next;
+  },
+
+  addProblemSubmission(data: AppStorageData, submission: ProblemSubmission): AppStorageData {
+    const nextSeq =
+      data.problemSubmissions.reduce((m, s) => Math.max(m, s.seqNumber || 1000), 1000) + 1;
+    const stamped: ProblemSubmission = {
+      ...submission,
+      seqNumber: submission.seqNumber > 0 ? submission.seqNumber : nextSeq,
+    };
+    const next: AppStorageData = {
+      ...data,
+      problemSubmissions: [stamped, ...data.problemSubmissions],
+    };
+    this.save(next);
+    return next;
+  },
+
+  replaceProblemSubmissions(
+    data: AppStorageData,
+    updatedById: Record<string, ProblemSubmission>,
+  ): AppStorageData {
+    const next: AppStorageData = {
+      ...data,
+      problemSubmissions: data.problemSubmissions.map((s) => updatedById[s.id] ?? s),
+    };
+    this.save(next);
+    return next;
+  },
+
+  setProblemOverride(
+    data: AppStorageData,
+    problemId: string,
+    override: ProblemOverride,
+  ): AppStorageData {
+    const next: AppStorageData = {
+      ...data,
+      problemOverrides: {
+        ...data.problemOverrides,
+        [problemId]: override,
+      },
+    };
+    this.save(next);
+    return next;
+  },
+
+  addProblemReport(data: AppStorageData, report: ProblemReport): AppStorageData {
+    const next: AppStorageData = {
+      ...data,
+      problemReports: [report, ...data.problemReports],
+    };
+    this.save(next);
+    return next;
+  },
+
+  resolveProblemReport(
+    data: AppStorageData,
+    reportId: string,
+    teacherNote: string,
+  ): AppStorageData {
+    const next: AppStorageData = {
+      ...data,
+      problemReports: data.problemReports.map((r) =>
+        r.id === reportId
+          ? {
+              ...r,
+              status: 'resolved',
+              teacherNote: teacherNote.trim() || 'Đã tiếp nhận và kiểm tra.',
+              resolvedAt: new Date().toISOString(),
+            }
+          : r,
+      ),
     };
     this.save(next);
     return next;

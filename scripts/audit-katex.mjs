@@ -33,6 +33,7 @@ const PURE_LATEX_PROP_NAMES = new Set([
   'symbolLatex',
   'valueLatex',
   'notationLatex',
+  'formulaLatex',
   'rawLatex',
 ]);
 

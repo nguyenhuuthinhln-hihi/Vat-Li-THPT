@@ -33,6 +33,22 @@ export const VERDICT_META: Record<JudgeVerdict, VerdictMeta> = {
     cellClass:
       'bg-rose-600 text-white border-rose-700',
   },
+  UE: {
+    code: 'UE',
+    label: 'Unit Error · Sai / thiếu đơn vị SI',
+    badgeClass:
+      'bg-purple-600 text-white border-purple-700 shadow-2xs',
+    cellClass:
+      'bg-purple-600 text-white border-purple-700',
+  },
+  TLE: {
+    code: 'TLE',
+    label: 'Time Limit Exceeded · Quá giới hạn thời gian',
+    badgeClass:
+      'bg-orange-600 text-white border-orange-700 shadow-2xs',
+    cellClass:
+      'bg-orange-600 text-white border-orange-700',
+  },
   UA: {
     code: 'UA',
     label: 'Unanswered · Bỏ trống',

@@ -1,10 +1,12 @@
 import React from 'react';
 import {
+  Activity,
   Atom,
   BookOpen,
   ClipboardCheck,
   ClipboardList,
   Cloud,
+  Code2,
   FilePlus2,
   KeyRound,
   LayoutDashboard,
@@ -25,6 +27,7 @@ interface NavbarProps {
   onToggleTheme: () => void;
   wrongCount: number;
   pendingGradingCount: number;
+  openReportsCount?: number;
   syncState: SyncConnectionState;
   onOpenChangePassword: () => void;
   onLogout: () => void;
@@ -40,6 +43,8 @@ interface NavItem {
 const TEACHER_NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
+  { id: 'problemset', label: 'Bài tập OJ', shortLabel: 'Bài tập', icon: Code2 },
+  { id: 'status', label: 'Status', shortLabel: 'Status', icon: Activity },
   { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
   { id: 'leaderboard', label: 'Bảng xếp hạng', shortLabel: 'BXH', icon: Trophy },
   { id: 'builder', label: 'Tạo & Up đề', shortLabel: 'Tạo đề', icon: FilePlus2 },
@@ -51,7 +56,9 @@ const TEACHER_NAV_ITEMS: NavItem[] = [
 const STUDENT_NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
-  { id: 'exams', label: 'Bài tập & Đề thi', shortLabel: 'Làm đề', icon: ClipboardList },
+  { id: 'problemset', label: 'Bài tập OJ', shortLabel: 'Bài tập', icon: Code2 },
+  { id: 'status', label: 'Status', shortLabel: 'Status', icon: Activity },
+  { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
   { id: 'leaderboard', label: 'Bảng xếp hạng', shortLabel: 'BXH', icon: Trophy },
   { id: 'wrongbook', label: 'Sổ câu sai', shortLabel: 'Câu sai', icon: RotateCcw },
 ];
@@ -64,6 +71,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleTheme,
   wrongCount,
   pendingGradingCount,
+  openReportsCount = 0,
   syncState,
   onOpenChangePassword,
   onLogout,
@@ -104,7 +112,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   ? wrongCount
                   : item.id === 'grading'
                     ? pendingGradingCount
-                    : 0;
+                    : item.id === 'status' && isTeacher
+                      ? openReportsCount
+                      : 0;
               return (
                 <button
                   key={item.id}
@@ -199,7 +209,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                 ? wrongCount
                 : item.id === 'grading'
                   ? pendingGradingCount
-                  : 0;
+                  : item.id === 'status' && isTeacher
+                    ? openReportsCount
+                    : 0;
             return (
               <button
                 key={item.id}

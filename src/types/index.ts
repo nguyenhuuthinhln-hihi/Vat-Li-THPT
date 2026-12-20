@@ -5,6 +5,8 @@ export type UserRole = 'teacher' | 'student';
 export type AppTab =
   | 'dashboard'
   | 'knowledge'
+  | 'problemset'
+  | 'status'
   | 'exams'
   | 'leaderboard'
   | 'builder'
@@ -231,7 +233,142 @@ export type UserAnswer =
 
 export type AnswerMap = Record<string, UserAnswer>;
 
-export type JudgeVerdict = 'AC' | 'PA' | 'WA' | 'UA' | 'PENDING';
+export type JudgeVerdict = 'AC' | 'PA' | 'WA' | 'UE' | 'UA' | 'TLE' | 'PENDING';
+
+// ===================== ONLINE JUDGE PROBLEMSET & SUBMISSIONS =====================
+export type ProblemLevel = 'THPT' | 'HSG/IPhO' | 'AP Physics' | 'Đại học';
+
+export type ProblemInputType = 'numeric_unit' | 'symbolic' | 'single_choice' | 'true_false';
+
+export interface SymbolicVariableSpec {
+  name: string;
+  min: number;
+  max: number;
+  unit?: string;
+  meaning?: string;
+}
+
+export interface ProblemAnswerSpec {
+  // Dạng numeric_unit (Số học + Đơn vị SI + Chữ số có nghĩa)
+  correctValue?: number;
+  tolerance?: number;
+  toleranceType?: ToleranceType;
+  requiredUnit?: string;
+  acceptedUnitAliases?: string[];
+  requireUnitExplicit?: boolean;
+  sigFigs?: number;
+
+  // Dạng 5: Biểu thức ký hiệu (Symbolic Formula - multi-testcase)
+  canonicalFormula?: string;
+  formulaLatex?: string;
+  variables?: SymbolicVariableSpec[];
+  symbolicTolerancePercent?: number;
+  expectedUnitHint?: string;
+
+  // Dạng Trắc nghiệm / Đúng-Sai trong Problemset
+  options?: [string, string, string, string];
+  correctIndex?: number;
+  statements?: [
+    TrueFalseStatement,
+    TrueFalseStatement,
+    TrueFalseStatement,
+    TrueFalseStatement,
+  ];
+}
+
+export interface PhysicsProblem {
+  id: string;
+  code: string; // VD: PHY-001
+  title: string;
+  domainId: PhysicsDomainId;
+  tags: string[];
+  level: ProblemLevel;
+  rating: number; // 800 .. 3500
+  maxScore: number; // Mặc định 100
+  timeLimitSeconds?: number; // Giới hạn thời gian (vượt -> TLE nếu bật chế độ bấm giờ)
+  inputType: ProblemInputType;
+  statement: string;
+  requirementsNote: string;
+  answerSpec: ProblemAnswerSpec;
+  hint?: string;
+  solution: string;
+}
+
+export interface ProblemOverride {
+  problemId: string;
+  rating?: number;
+  correctValue?: number;
+  tolerance?: number;
+  toleranceType?: ToleranceType;
+  requiredUnit?: string;
+  requireUnitExplicit?: boolean;
+  sigFigs?: number | null;
+  canonicalFormula?: string;
+  symbolicTolerancePercent?: number;
+  correctIndex?: number;
+  updatedBy?: string;
+  updatedAt: string;
+}
+
+export interface SymbolicTestCaseResult {
+  index: number;
+  inputs: Record<string, number>;
+  expected: number;
+  actual: number | null;
+  passed: boolean;
+  relError?: number;
+}
+
+export interface ProblemSubmission {
+  id: string;
+  seqNumber: number; // #1001, #1002...
+  problemId: string;
+  problemCode: string;
+  problemTitle: string;
+  problemRating: number;
+  studentId: string;
+  studentName: string;
+  studentUsername: string;
+  studentClass: string;
+  inputType: ProblemInputType;
+  rawAnswer: string;
+  displayAnswer: string;
+  verdict: JudgeVerdict;
+  score: number;
+  maxScore: number;
+  elapsedMs: number;
+  solveDurationSeconds?: number;
+  judgeMessage: string;
+  detectedUnit?: string;
+  parsedValue?: number | null;
+  sigFigsCount?: number | null;
+  testcaseResults?: SymbolicTestCaseResult[];
+  submittedAt: string;
+  rejudgedAt?: string;
+  rejudgedBy?: string;
+}
+
+export type ProblemReportCategory =
+  | 'wrong_answer_key'
+  | 'typo_statement'
+  | 'unit_tolerance'
+  | 'other';
+
+export interface ProblemReport {
+  id: string;
+  problemId: string;
+  problemCode: string;
+  problemTitle: string;
+  reporterId: string;
+  reporterName: string;
+  reporterClass: string;
+  category: ProblemReportCategory;
+  message: string;
+  status: 'open' | 'resolved';
+  teacherNote?: string;
+  createdAt: string;
+  resolvedAt?: string;
+}
 
 export interface EssayRubricBreakdown {
   formula: string;
@@ -325,6 +462,9 @@ export interface SharedAppData {
   examSecurityOverrides?: Record<string, ExamSecurityConfig>; // examId -> security config
   examContestOverrides?: Record<string, ExamContestConfig>; // examId -> contest mode & room code
   attempts: ExamAttempt[];
+  problemSubmissions?: ProblemSubmission[];
+  problemOverrides?: Record<string, ProblemOverride>;
+  problemReports?: ProblemReport[];
   updatedAt: string;
 }
 
@@ -339,6 +479,9 @@ export interface AppStorageData {
   examSecurityOverrides: Record<string, ExamSecurityConfig>;
   examContestOverrides: Record<string, ExamContestConfig>;
   attempts: ExamAttempt[];
+  problemSubmissions: ProblemSubmission[];
+  problemOverrides: Record<string, ProblemOverride>;
+  problemReports: ProblemReport[];
   personalByUser: Record<string, UserPersonalData>;
 }
 

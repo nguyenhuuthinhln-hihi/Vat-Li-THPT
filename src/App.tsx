@@ -12,12 +12,15 @@ import { KnowledgeView } from './components/KnowledgeView';
 import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
+import { ProblemsetView } from './components/ProblemsetView';
+import { StatusView } from './components/StatusView';
 import { StudentManagerView } from './components/StudentManagerView';
 import { SyncSettingsView } from './components/SyncSettingsView';
 import { WrongBookView } from './components/WrongBookView';
 import { ENCYCLOPEDIA_LESSONS } from './data/encyclopediaLessons';
 import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
+import { PHYSICS_PROBLEMS } from './data/problemset';
 
 const ALL_LESSONS = [...SAMPLE_LESSONS, ...ENCYCLOPEDIA_LESSONS];
 import { firebaseSyncService } from './services/firebaseSync';
@@ -37,6 +40,9 @@ import type {
   ExamSecurityConfig,
   FirebaseConfig,
   GeminiConfig,
+  ProblemOverride,
+  ProblemReport,
+  ProblemSubmission,
   Question,
   SyncConnectionState,
   UserRole,
@@ -44,11 +50,17 @@ import type {
 } from './types';
 import { getContestPhaseInfo, resolveExamContest } from './utils/contest';
 import { resolveExamSecurity } from './utils/examRandomizer';
+import {
+  rejudgeProblemSubmissions,
+  resolveEffectiveProblem,
+} from './utils/physicsJudgeEngine';
 import { applyAiEssayJudging, gradeExam } from './utils/scoring';
 
 const TEACHER_TABS: AppTab[] = [
   'dashboard',
   'knowledge',
+  'problemset',
+  'status',
   'exams',
   'leaderboard',
   'builder',
@@ -57,7 +69,15 @@ const TEACHER_TABS: AppTab[] = [
   'sync',
 ];
 
-const STUDENT_TABS: AppTab[] = ['dashboard', 'knowledge', 'exams', 'leaderboard', 'wrongbook'];
+const STUDENT_TABS: AppTab[] = [
+  'dashboard',
+  'knowledge',
+  'problemset',
+  'status',
+  'exams',
+  'leaderboard',
+  'wrongbook',
+];
 
 function parseJoinCodeFromHash(): string | null {
   if (typeof window === 'undefined') return null;
@@ -82,6 +102,7 @@ export const App: React.FC = () => {
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [leaderboardExamId, setLeaderboardExamId] = useState<string | null>(null);
+  const [openProblemId, setOpenProblemId] = useState<string | null>(null);
   const [pendingJoinRoomCode, setPendingJoinRoomCode] = useState<string | null>(() =>
     parseJoinCodeFromHash(),
   );
@@ -679,6 +700,95 @@ export const App: React.FC = () => {
     }
   };
 
+  // ===================== ONLINE JUDGE PROBLEMSET HANDLERS =====================
+  const pushSharedSnapshot = (nextData: AppStorageData) => {
+    if (firebaseSyncService.isConnected()) {
+      void firebaseSyncService.pushSharedData(storageService.extractSharedData(nextData));
+    }
+  };
+
+  const handleSubmitProblem = (submission: ProblemSubmission) => {
+    setStorage((prev) => {
+      const next = storageService.addProblemSubmission(prev, submission);
+      pushSharedSnapshot(next);
+      return next;
+    });
+  };
+
+  const handleSaveOverrideAndRejudge = (
+    problemId: string,
+    override: ProblemOverride,
+  ): { totalRejudged: number; changedCount: number } => {
+    const baseProb = PHYSICS_PROBLEMS.find((p) => p.id === problemId);
+    if (!baseProb || !currentUser) return { totalRejudged: 0, changedCount: 0 };
+    const effective = resolveEffectiveProblem(baseProb, override);
+    const rejudgeRes = rejudgeProblemSubmissions({
+      problem: effective,
+      submissions: storage.problemSubmissions,
+      rejudgedBy: currentUser.fullName,
+    });
+
+    setStorage((prev) => {
+      const withOverride = storageService.setProblemOverride(prev, problemId, override);
+      const next = storageService.replaceProblemSubmissions(
+        withOverride,
+        rejudgeRes.updatedById,
+      );
+      pushSharedSnapshot(next);
+      return next;
+    });
+
+    return {
+      totalRejudged: rejudgeRes.totalRejudged,
+      changedCount: rejudgeRes.changedCount,
+    };
+  };
+
+  const handleRejudgeProblemOnly = (
+    problemId: string,
+  ): { totalRejudged: number; changedCount: number } => {
+    const baseProb = PHYSICS_PROBLEMS.find((p) => p.id === problemId);
+    if (!baseProb || !currentUser) return { totalRejudged: 0, changedCount: 0 };
+    const effective = resolveEffectiveProblem(baseProb, storage.problemOverrides[problemId]);
+    const rejudgeRes = rejudgeProblemSubmissions({
+      problem: effective,
+      submissions: storage.problemSubmissions,
+      rejudgedBy: currentUser.fullName,
+    });
+
+    setStorage((prev) => {
+      const next = storageService.replaceProblemSubmissions(prev, rejudgeRes.updatedById);
+      pushSharedSnapshot(next);
+      return next;
+    });
+
+    return {
+      totalRejudged: rejudgeRes.totalRejudged,
+      changedCount: rejudgeRes.changedCount,
+    };
+  };
+
+  const handleCreateProblemReport = (report: ProblemReport) => {
+    setStorage((prev) => {
+      const next = storageService.addProblemReport(prev, report);
+      pushSharedSnapshot(next);
+      return next;
+    });
+  };
+
+  const handleResolveProblemReport = (reportId: string, teacherNote: string) => {
+    setStorage((prev) => {
+      const next = storageService.resolveProblemReport(prev, reportId, teacherNote);
+      pushSharedSnapshot(next);
+      return next;
+    });
+  };
+
+  const openReportsCount = useMemo(
+    () => storage.problemReports.filter((r) => r.status === 'open').length,
+    [storage.problemReports],
+  );
+
   // Unauthenticated -> Show Login Gate
   if (!currentUser) {
     return (
@@ -704,6 +814,7 @@ export const App: React.FC = () => {
         onToggleTheme={handleToggleTheme}
         wrongCount={pendingWrongCount}
         pendingGradingCount={pendingGradingCount}
+        openReportsCount={openReportsCount}
         syncState={syncState}
         onOpenChangePassword={() => setShowChangePassword(true)}
         onLogout={handleLogout}
@@ -767,7 +878,41 @@ export const App: React.FC = () => {
                     storageService.toggleCompletedLesson(prev, currentUser.id, lid),
                   )
                 }
-                onGoToExams={() => handleNavigate('exams')}
+                onGoToExams={() => handleNavigate('problemset')}
+              />
+            )}
+
+            {activeTab === 'problemset' && (
+              <ProblemsetView
+                currentUser={currentUser}
+                problems={PHYSICS_PROBLEMS}
+                submissions={storage.problemSubmissions}
+                problemOverrides={storage.problemOverrides}
+                problemReports={storage.problemReports}
+                initialProblemId={openProblemId}
+                onClearInitialProblem={() => setOpenProblemId(null)}
+                onSubmitProblem={handleSubmitProblem}
+                onSaveOverrideAndRejudge={handleSaveOverrideAndRejudge}
+                onRejudgeProblemOnly={handleRejudgeProblemOnly}
+                onCreateReport={handleCreateProblemReport}
+                onGoToStatus={() => handleNavigate('status')}
+              />
+            )}
+
+            {activeTab === 'status' && (
+              <StatusView
+                currentUser={currentUser}
+                problems={PHYSICS_PROBLEMS.map((p) =>
+                  resolveEffectiveProblem(p, storage.problemOverrides[p.id]),
+                )}
+                submissions={storage.problemSubmissions}
+                reports={storage.problemReports}
+                onOpenProblem={(pid) => {
+                  setOpenProblemId(pid);
+                  handleNavigate('problemset');
+                }}
+                onRejudgeProblem={handleRejudgeProblemOnly}
+                onResolveReport={handleResolveProblemReport}
               />
             )}
 
@@ -803,6 +948,7 @@ export const App: React.FC = () => {
                 examClassAssignments={storage.examClassAssignments}
                 examContestOverrides={storage.examContestOverrides}
                 attempts={storage.attempts}
+                problemSubmissions={storage.problemSubmissions}
                 initialExamId={leaderboardExamId}
                 syncState={syncState}
               />

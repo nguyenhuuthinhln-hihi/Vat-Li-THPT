@@ -17,9 +17,11 @@ import type {
   Exam,
   ExamAttempt,
   ExamContestConfig,
+  ProblemSubmission,
   SyncConnectionState,
   UserAccount,
 } from '../types';
+import { getRatingStyle } from '../utils/physicsJudgeEngine';
 import {
   buildContestJoinLink,
   buildRankedLeaderboard,
@@ -35,6 +37,7 @@ interface LeaderboardViewProps {
   examClassAssignments: Record<string, string[]>;
   examContestOverrides: Record<string, ExamContestConfig>;
   attempts: ExamAttempt[];
+  problemSubmissions?: ProblemSubmission[];
   initialExamId?: string | null;
   syncState: SyncConnectionState;
 }
@@ -54,6 +57,16 @@ const MATRIX_CELL_STYLES: Record<CellMatrixStatus, { text: string; cls: string; 
     text: 'WA',
     cls: 'bg-rose-500 text-white border-rose-600',
     title: 'Wrong Answer — Sai đáp án',
+  },
+  UE: {
+    text: 'UE',
+    cls: 'bg-purple-600 text-white border-purple-700',
+    title: 'Unit Error — Sai / thiếu đơn vị SI',
+  },
+  TLE: {
+    text: 'TLE',
+    cls: 'bg-orange-600 text-white border-orange-700',
+    title: 'Time Limit Exceeded — Quá giới hạn thời gian',
   },
   UA: {
     text: '—',
@@ -78,10 +91,12 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
   examClassAssignments,
   examContestOverrides,
   attempts,
+  problemSubmissions = [],
   initialExamId,
   syncState,
 }) => {
   const isTeacher = currentUser.role === 'teacher';
+  const [boardTab, setBoardTab] = useState<'contest' | 'problemset'>('contest');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [classFilter, setClassFilter] = useState<string>('all');
   const [teacherSimulateFreeze, setTeacherSimulateFreeze] = useState<boolean>(false);
@@ -163,6 +178,69 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
     });
   };
 
+  const problemsetRankings = useMemo(() => {
+    const byStudent = new Map<
+      string,
+      {
+        studentId: string;
+        studentName: string;
+        studentClass: string;
+        totalSubs: number;
+        acSubs: number;
+        bestScoreByProblem: Map<string, number>;
+        acProblemRatings: Map<string, number>;
+      }
+    >();
+
+    for (const sub of problemSubmissions) {
+      let entry = byStudent.get(sub.studentId);
+      if (!entry) {
+        entry = {
+          studentId: sub.studentId,
+          studentName: sub.studentName,
+          studentClass: sub.studentClass,
+          totalSubs: 0,
+          acSubs: 0,
+          bestScoreByProblem: new Map(),
+          acProblemRatings: new Map(),
+        };
+        byStudent.set(sub.studentId, entry);
+      }
+      entry.totalSubs += 1;
+      if (sub.verdict === 'AC') {
+        entry.acSubs += 1;
+        entry.acProblemRatings.set(sub.problemId, sub.problemRating);
+      }
+      const prevBest = entry.bestScoreByProblem.get(sub.problemId) ?? 0;
+      if (sub.score > prevBest) {
+        entry.bestScoreByProblem.set(sub.problemId, sub.score);
+      }
+    }
+
+    return Array.from(byStudent.values())
+      .map((item) => {
+        const totalScore = Array.from(item.bestScoreByProblem.values()).reduce((a, b) => a + b, 0);
+        const acCount = item.acProblemRatings.size;
+        const ratings = Array.from(item.acProblemRatings.values());
+        const maxRating = ratings.length > 0 ? Math.max(...ratings) : 0;
+        const acRate = item.totalSubs > 0 ? Math.round((item.acSubs / item.totalSubs) * 100) : 0;
+        return {
+          ...item,
+          totalScore,
+          acCount,
+          maxRating,
+          acRate,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.totalScore - a.totalScore ||
+          b.acCount - a.acCount ||
+          b.maxRating - a.maxRating ||
+          b.acRate - a.acRate,
+      );
+  }, [problemSubmissions]);
+
   if (!activeExam || !activeContest || !leaderboard) {
     return (
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center">
@@ -179,6 +257,111 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Top Mode Switcher: Contest Scoreboard vs Problemset OJ Leaderboard */}
+      <div className="inline-flex items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs">
+        <button
+          type="button"
+          onClick={() => setBoardTab('contest')}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+            boardTab === 'contest'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          BXH Kỳ thi &amp; Phòng thi
+        </button>
+        <button
+          type="button"
+          onClick={() => setBoardTab('problemset')}
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+            boardTab === 'problemset'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          BXH Online Judge Problemset ({problemsetRankings.length})
+        </button>
+      </div>
+
+      {boardTab === 'problemset' ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+          <div className="p-5 border-b border-slate-200 dark:border-slate-800">
+            <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Trophy className="w-6 h-6 text-amber-500" />
+              Bảng xếp hạng Online Judge (Problemset Archive)
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-1">
+              Tự động cập nhật tức thì khi có lượt nộp mới hoặc khi Giáo viên chạy <strong>Rejudge hàng loạt</strong>.
+            </p>
+          </div>
+          {problemsetRankings.length === 0 ? (
+            <div className="p-12 text-center text-sm text-slate-500">
+              Chưa có lượt nộp nào trong Kho Bài tập Problemset.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/70 text-left text-slate-600 dark:text-slate-300">
+                    <th className="py-3 px-4 font-bold w-14 text-center">Hạng</th>
+                    <th className="py-3 px-3 font-bold">Thí sinh</th>
+                    <th className="py-3 px-3 font-bold text-right">Tổng điểm OJ</th>
+                    <th className="py-3 px-3 font-bold text-center">Bài đã AC</th>
+                    <th className="py-3 px-3 font-bold text-center">Rating cao nhất AC</th>
+                    <th className="py-3 px-4 font-bold text-right">Tỷ lệ AC</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {problemsetRankings.map((row, idx) => {
+                    const rStyle = getRatingStyle(row.maxRating || 800);
+                    return (
+                      <tr
+                        key={row.studentId}
+                        className={
+                          row.studentId === currentUser.id
+                            ? 'bg-indigo-50/60 dark:bg-indigo-500/10'
+                            : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/40'
+                        }
+                      >
+                        <td className="py-3 px-4 text-center font-mono font-extrabold">
+                          #{idx + 1}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {row.studentName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">{row.studentClass}</div>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono font-extrabold text-indigo-600 dark:text-indigo-400">
+                          {row.totalScore}
+                        </td>
+                        <td className="py-3 px-3 text-center font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          {row.acCount}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          {row.maxRating > 0 ? (
+                            <span
+                              className={`px-2 py-0.5 rounded-lg border font-mono text-xs font-extrabold ${rStyle.badgeClass}`}
+                            >
+                              {row.maxRating}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-xs text-slate-600 dark:text-slate-300">
+                          {row.acRate}% ({row.acSubs}/{row.totalSubs})
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
       {/* Header & Live Badge */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
@@ -557,6 +740,8 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 };
