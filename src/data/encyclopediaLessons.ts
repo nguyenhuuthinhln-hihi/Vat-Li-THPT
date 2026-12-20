@@ -1,5 +1,6 @@
 import type { Lesson } from '../types';
 import { MECHANICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/mechanics';
+import { THERMODYNAMICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/thermodynamics';
 import { WAVES_OPTICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/waves-optics';
 
 /**
@@ -21,67 +22,9 @@ export const ENCYCLOPEDIA_LESSONS: Lesson[] = [
   ...WAVES_OPTICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
-  // 3. NHIỆT ĐỘNG LỰC HỌC & VẬT LÍ THỐNG KÊ
+  // 3. NHIỆT ĐỘNG LỰC HỌC & VẬT LÍ THỐNG KÊ (encyclopedia/thermodynamics.ts)
   // =========================================================================
-  {
-    id: 'enc-3-nhiet-thong-ke',
-    grade: 12,
-    domainId: 'thermodynamics-statmech',
-    level: 'modern',
-    chapterId: 'enc-c3-statmech',
-    chapterTitle: 'Entropy, Chu trình Carnot & Vật lí Thống kê',
-    title: 'Định luật II Nhiệt động lực học, Entropy & Phân bố Thống kê Lượng tử',
-    summary:
-      'Kết nối thế giới vi mô và vĩ mô thông qua khái niệm Entropy Boltzmann, giới hạn hiệu suất nhiệt động Carnot và ba hàm phân bố cơ bản: Maxwell–Boltzmann, Fermi–Dirac và Bose–Einstein.',
-    keyPoints: [
-      'Định luật II Nhiệt động lực học: trong hệ cô lập, tổng entropy không bao giờ giảm ($\\Delta S \\ge 0$), quy định chiều mũi tên thời gian.',
-      'Hiệu suất tối đa của mọi động cơ nhiệt làm việc giữa hai nguồn $T_1, T_2$ bị chặn trên bởi hiệu suất chu trình Carnot thuận nghịch.',
-      'Hạt cổ điển tuân theo phân bố Maxwell–Boltzmann; Fermion (spin bán nguyên như electron) tuân theo Fermi–Dirac (nguyên lí loại trừ Pauli); Boson (spin nguyên như photon) tuân theo Bose–Einstein.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-3-1',
-        name: 'Entropy Boltzmann–Clausius & Hiệu suất Carnot',
-        latex: 'S = k_B \\ln \\Omega \\quad ; \\quad \\mathrm{d}S = \\frac{\\delta Q_{\\text{rev}}}{T} \\quad ; \\quad \\eta_{\\text{Carnot}} = 1 - \\frac{T_2}{T_1}',
-        variables: [
-          { symbol: 'S', meaning: 'Entropy của hệ nhiệt động', unit: 'J/K' },
-          { symbol: '\\Omega', meaning: 'Số trạng thái vi mô tương ứng với trạng thái vĩ mô', unit: 'không thứ nguyên' },
-          { symbol: 'T_1, T_2', meaning: 'Nhiệt độ tuyệt đối nguồn nóng và nguồn lạnh', unit: 'K' },
-        ],
-      },
-      {
-        id: 'f-enc-3-2',
-        name: 'Ba hàm phân bố thống kê cơ bản (MB, FD, BE)',
-        latex: '\\bar{n}_i = \\frac{1}{e^{(E_i - \\mu)/(k_B T)} + a} \\quad \\begin{cases} a = 0 & (\\text{Maxwell–Boltzmann}) \\\\ a = +1 & (\\text{Fermi–Dirac}) \\\\ a = -1 & (\\text{Bose–Einstein}) \\end{cases}',
-        variables: [
-          { symbol: '\\bar{n}_i', meaning: 'Số hạt trung bình ở trạng thái năng lượng $E_i$', unit: 'không thứ nguyên' },
-          { symbol: '\\mu', meaning: 'Thế hóa học (tại $T=0$ của khí electron là mức Fermi $E_F$)', unit: 'J hoặc eV' },
-          { symbol: 'k_B', meaning: 'Hằng số Boltzmann ($1,380649\\times 10^{-23}$)', unit: 'J/K' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Phân bố Maxwell–Boltzmann là giới hạn cổ điển khi nhiệt độ cao và mật độ loãng sao cho bước sóng nhiệt de Broglie nhỏ hơn nhiều khoảng cách trung bình giữa các hạt.',
-      'Động cơ nhiệt thực luôn có hiệu suất $\\eta < \\eta_{\\text{Carnot}}$ do tổn thất ma sát, dẫn nhiệt và các quá trình không thuận nghịch.',
-    ],
-    pitfalls: [
-      'Quên đổi nhiệt độ $T_1, T_2$ sang thang Kelvin khi tính hiệu suất Carnot $\\eta = 1 - T_2/T_1$.',
-      'Nhầm lẫn: entropy của một phần hệ có thể giảm (như tủ lạnh làm đóng băng nước) nhưng tổng entropy của hệ + môi trường luôn tăng.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-3-1',
-        title: 'Hiệu suất lí thuyết tối đa của nhà máy nhiệt điện',
-        problem:
-          'Một tua-bin hơi nước làm việc giữa nguồn nóng ở $t_1 = 527\\degree\\text{C}$ và nguồn lạnh ở $t_2 = 27\\degree\\text{C}$. Tính hiệu suất tối đa có thể đạt được theo định lí Carnot.',
-        solution:
-          'Đổi sang thang Kelvin: $T_1 = 527 + 273 = 800\\unit{K}$, $T_2 = 27 + 273 = 300\\unit{K}$.\nHiệu suất Carnot cực đại:\n$$\\eta_{\\max} = 1 - \\frac{T_2}{T_1} = 1 - \\frac{300}{800} = 0,625 = 62,5\\%.$$',
-        answer: '$\\eta_{\\max} = 62,5\\%$',
-      },
-    ],
-    relatedTopic: 'Vật lí nhiệt',
-    tags: ['entropy', 'carnot', 'boltzmann', 'fermi-dirac', 'bose-einstein', 'vật lí thống kê'],
-  },
+  ...THERMODYNAMICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
   // 4. ĐIỆN TỪ HỌC (MẠCH ĐIỆN AC & MAXWELL & SÓNG ĐIỆN TỪ)
