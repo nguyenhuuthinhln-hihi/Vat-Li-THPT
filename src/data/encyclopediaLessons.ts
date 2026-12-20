@@ -1,6 +1,7 @@
 import type { Lesson } from '../types';
 import { ELECTROMAGNETISM_ENCYCLOPEDIA_LESSONS } from './encyclopedia/electromagnetism';
 import { MECHANICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/mechanics';
+import { MODERN_PHYSICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/modern-physics';
 import { THERMODYNAMICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/thermodynamics';
 import { WAVES_OPTICS_ENCYCLOPEDIA_LESSONS } from './encyclopedia/waves-optics';
 
@@ -33,151 +34,9 @@ export const ENCYCLOPEDIA_LESSONS: Lesson[] = [
   ...ELECTROMAGNETISM_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
-  // 6. THUYẾT TƯƠNG ĐỐI HẸP & RỘNG
+  // 6. TƯƠNG ĐỐI HẸP/RỘNG · 7. LƯỢNG TỬ · 10. HẠT NHÂN & HẠT CƠ BẢN (encyclopedia/modern-physics.ts)
   // =========================================================================
-  {
-    id: 'enc-6-tuong-doi-hep-rong',
-    grade: 12,
-    domainId: 'relativity',
-    level: 'modern',
-    chapterId: 'enc-c6-relativity',
-    chapterTitle: 'Không–Thời gian Minkowski & Hấp dẫn Einstein',
-    title: 'Thuyết tương đối Hẹp (Lorentz) & Thuyết tương đối Rộng (Einstein)',
-    summary:
-      'Khám phá cấu trúc không–thời gian 4 chiều của Albert Einstein: từ tiên đề tốc độ ánh sáng bất biến, giãn nở thời gian, năng lượng–động lượng tương đối tính đến bản chất hình học cong của trường hấp dẫn.',
-    keyPoints: [
-      'Hai tiên đề Thuyết tương đối hẹp (1905): các định luật vật lí như nhau trong mọi hệ quy chiếu quán tính; tốc độ ánh sáng $c$ trong chân không không phụ thuộc chuyển động của nguồn hay người quan sát.',
-      'Hệ số Lorentz $\\gamma = \\frac{1}{\\sqrt{1 - v^2/c^2}} \\ge 1$ chi phối sự giãn nở thời gian, co ngắn chiều dài và năng lượng toàn phần.',
-      'Hệ thức bất biến năng lượng–động lượng $E^2 = (pc)^2 + (m_0 c^2)^2$ đúng cho cả hạt có khối lượng nghỉ và hạt không khối lượng nghỉ như photon ($m_0 = 0 \\Rightarrow E = pc$).',
-      'Thuyết tương đối rộng (1915) giải thích hấp dẫn là độ cong của không–thời gian do vật chất và năng lượng gây ra.',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-6-1',
-        name: 'Biến đổi Lorentz, Giãn thời gian, Co chiều dài & Cộng vận tốc',
-        latex: '\\gamma = \\frac{1}{\\sqrt{1 - \\frac{v^2}{c^2}}} \\quad ; \\quad x\' = \\gamma(x - vt), \\; t\' = \\gamma\\left(t - \\frac{vx}{c^2}\\right) \\quad ; \\quad \\Delta t = \\gamma \\Delta t_0, \\; L = \\frac{L_0}{\\gamma}',
-        note: 'Công thức cộng vận tốc tương đối tính cùng phương: $u = \\frac{u\' + v}{1 + u\'v/c^2}$ đảm bảo tốc độ mọi vật chất không vượt quá $c$.',
-        variables: [
-          { symbol: '\\gamma', meaning: 'Hệ số Lorentz ($\\gamma \\ge 1$)', unit: 'không thứ nguyên' },
-          { symbol: '\\Delta t_0, L_0', meaning: 'Thời gian riêng và chiều dài riêng (trong hệ vật đứng yên)', unit: 's ; m' },
-        ],
-      },
-      {
-        id: 'f-enc-6-2',
-        name: 'Hệ thức Năng lượng – Động lượng tương đối tính',
-        latex: 'E = \\gamma m_0 c^2 \\quad ; \\quad p = \\gamma m_0 v \\quad ; \\quad E^2 = (pc)^2 + (m_0 c^2)^2',
-        note: 'Động năng tương đối tính: $K = (\\gamma - 1)m_0 c^2$; khi $v \\ll c$, khai triển Taylor cho lại $K \\approx \\frac{1}{2}m_0 v^2$.',
-        variables: [
-          { symbol: 'm_0', meaning: 'Khối lượng nghỉ (bất biến) của hạt', unit: 'kg' },
-          { symbol: 'E', meaning: 'Năng lượng toàn phần tương đối tính', unit: 'J hoặc MeV' },
-          { symbol: 'p', meaning: 'Động lượng tương đối tính', unit: 'kg·m/s' },
-        ],
-      },
-      {
-        id: 'f-enc-6-3',
-        name: 'Phương trình trường Einstein & Bán kính Schwarzschild',
-        latex: 'G_{\\mu\\nu} + \\Lambda g_{\\mu\\nu} = \\frac{8\\pi G}{c^4} T_{\\mu\\nu} \\quad ; \\quad R_s = \\frac{2GM}{c^2}',
-        variables: [
-          { symbol: 'G_{\\mu\\nu}', meaning: 'Tensor độ cong Einstein của không–thời gian', unit: 'm⁻²' },
-          { symbol: 'T_{\\mu\\nu}', meaning: 'Tensor năng lượng – xung lượng của vật chất', unit: 'J/m³' },
-          { symbol: 'R_s', meaning: 'Bán kính chân trời sự kiện lỗ đen không quay khối lượng $M$', unit: 'm' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Thuyết tương đối hẹp áp dụng trong không–thời gian phẳng (hệ quy chiếu quán tính, bỏ qua hấp dẫn mạnh).',
-      'Thuyết tương đối rộng là lý thuyết cổ điển (chưa lượng tử hóa trường hấp dẫn), dự kiến cần lý thuyết Hấp dẫn lượng tử ở thang chiều dài Planck $\\ell_P \\approx 1,6\\times 10^{-35}\\unit{m}$ (kì dị lỗ đen, thời điểm $t = 0$ của Big Bang).',
-    ],
-    pitfalls: [
-      'Công thức $E = m_0 c^2$ CHỈ đúng khi hạt đứng yên ($p = 0$); với hạt đang chuyển động hoặc photon ($m_0 = 0$) bắt buộc dùng $E^2 = (pc)^2 + (m_0 c^2)^2$.',
-      'Cộng vận tốc tương đối tính cùng phương phải dùng $u = \\frac{u\' + v}{1 + u\'v/c^2}$ để tổng vận tốc không bao giờ vượt quá $c$.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-6-1',
-        title: 'Giãn nở thời gian sống của hạt Muon tia vũ trụ',
-        problem:
-          'Hạt muon sinh ra ở tầng khí quyển trên có thời gian sống riêng $\\tau_0 = 2,2\\unit{\\mu s}$ và bay xuống mặt đất với tốc độ $v = 0,995c$. Tính hệ số Lorentz $\\gamma$ và thời gian sống đo được từ mặt đất.',
-        solution:
-          'Hệ số Lorentz:\n$$\\gamma = \\frac{1}{\\sqrt{1 - 0,995^2}} = \\frac{1}{\\sqrt{0,009975}} \\approx 10,01.$$\nThời gian sống đo trên Trái Đất: $\\tau = \\gamma\\tau_0 \\approx 10,01 \\cdot 2,2 \\approx 22,0\\unit{\\mu s}$, đủ để muon đi được quãng đường hơn $6,5\\unit{km}$ tới mặt đất!',
-        answer: '$\\gamma \\approx 10,01$, $\\tau \\approx 22,0\\unit{\\mu s}$',
-      },
-    ],
-    relatedTopic: 'Vật lí hạt nhân',
-    tags: ['thuyết tương đối', 'lorentz', 'einstein', 'lỗ đen', 'schwarzschild', 'hiện đại'],
-  },
-
-  // =========================================================================
-  // 7. CƠ HỌC LƯỢNG TỬ
-  // =========================================================================
-  {
-    id: 'enc-7-co-hoc-luong-tu',
-    grade: 12,
-    domainId: 'quantum-mechanics',
-    level: 'modern',
-    chapterId: 'enc-c7-quantum',
-    chapterTitle: 'Lượng tử hóa, Hàm sóng & Thông tin Lượng tử',
-    title: 'Sóng de Broglie, Phương trình Schrödinger, Bất định Heisenberg, Spin & Vướng víu',
-    summary:
-      'Nền tảng mô tả thế giới vi mô ở quy mô nguyên tử và hạ nguyên tử: lưỡng tính sóng–hạt, diễn giải xác suất Born, nguyên lí bất định và hiện tượng vướng víu lượng tử.',
-    keyPoints: [
-      'Giả thuyết de Broglie: mọi hạt vật chất có động lượng $p$ đều gắn với bước sóng $\\lambda = h/p$.',
-      'Bình phương môđun hàm sóng $|\\psi(\\vec{r}, t)|^2$ cho mật độ xác suất tìm thấy hạt tại vị trí $\\vec{r}$ (diễn giải Born).',
-      'Hệ thức bất định Heisenberg đặt giới hạn bản chất tự nhiên cho độ chính xác đồng thời của cặp đại lượng liên hợp $(x, p_x)$ và $(E, t)$.',
-      'Spin là mômen động lượng nội tại thuần lượng tử; vướng víu lượng tử tạo tương quan phi định xứ vi phạm bất đẳng thức Bell (giải Nobel Vật lí 2022).',
-    ],
-    formulas: [
-      {
-        id: 'f-enc-7-1',
-        name: 'Lượng tử ánh sáng Planck–Einstein & Sóng vật chất de Broglie',
-        latex: 'E = hf = \\hbar\\omega \\quad ; \\quad \\lambda = \\frac{h}{p} \\quad ; \\quad \\hbar = \\frac{h}{2\\pi}',
-        variables: [
-          { symbol: 'h, \\hbar', meaning: 'Hằng số Planck và hằng số Planck rút gọn', unit: 'J·s' },
-          { symbol: '\\lambda', meaning: 'Bước sóng de Broglie của hạt', unit: 'm' },
-        ],
-      },
-      {
-        id: 'f-enc-7-2',
-        name: 'Phương trình Schrödinger phụ thuộc thời gian & Hạt trong giếng thế 1D',
-        latex: 'i\\hbar\\pdv{\\psi}{t} = \\left(-\\frac{\\hbar^2}{2m}\\nabla^2 + V(\\vec{r})\\right)\\psi \\quad ; \\quad E_n = \\frac{n^2 h^2}{8mL^2} \\ (n = 1, 2, 3,\\dots)',
-        variables: [
-          { symbol: '\\psi(\\vec{r}, t)', meaning: 'Hàm sóng trạng thái lượng tử (chuẩn hóa $\\int |\\psi|^2\\mathrm{d}V = 1$)', unit: 'm⁻³/²' },
-          { symbol: 'L', meaning: 'Bề rộng giếng thế vô hạn một chiều', unit: 'm' },
-        ],
-      },
-      {
-        id: 'f-enc-7-3',
-        name: 'Hệ thức bất định Heisenberg, Spin 1/2 & Trạng thái vướng víu Bell',
-        latex: '\\Delta x \\cdot \\Delta p_x \\ge \\frac{\\hbar}{2} \\quad ; \\quad S_z = m_s \\hbar \\ \\left(m_s = \\pm\\frac{1}{2}\\right) \\quad ; \\quad |\\Phi^+\\rangle = \\frac{1}{\\sqrt{2}}\\left(|00\\rangle + |11\\rangle\\right)',
-        note: 'Ngoài ra còn có hệ thức bất định năng lượng–thời gian $\\Delta E \\cdot \\Delta t \\ge \\frac{\\hbar}{2}$. Trạng thái Bell $|\\Phi^+\\rangle$ không thể tách thành tích hai trạng thái đơn lẻ.',
-        variables: [
-          { symbol: '\\Delta x, \\Delta p_x', meaning: 'Độ bất định (độ lệch chuẩn) về tọa độ và động lượng', unit: 'm ; kg·m/s' },
-          { symbol: 'm_s', meaning: 'Số lượng tử hình chiếu spin (electron có $s = 1/2$)', unit: 'không thứ nguyên' },
-        ],
-      },
-    ],
-    applicableConditions: [
-      'Phương trình Schrödinger chuẩn là cơ học lượng tử PHI tương đối tính ($v \\ll c$, bảo toàn số hạt).',
-      'Với hạt có tốc độ tương đối tính phải dùng phương trình Dirac (cho fermion spin $1/2$, tiên đoán phản vật chất) hoặc phương trình Klein–Gordon (cho boson spin $0$), và tổng quát nhất là Lý thuyết trường lượng tử (QFT).',
-    ],
-    pitfalls: [
-      'Nguyên lí bất định Heisenberg KHÔNG phải do dụng cụ đo thô sơ mà là hệ quả toán học tất yếu của bản chất sóng (biến đổi Fourier giữa không gian tọa độ và động lượng).',
-      'Vướng víu lượng tử KHÔNG thể dùng để truyền tín hiệu thông tin nhanh hơn tốc độ ánh sáng $c$.',
-    ],
-    examples: [
-      {
-        id: 'ex-enc-7-1',
-        title: 'Bước sóng de Broglie của electron gia tốc qua hiệu điện thế',
-        problem:
-          'Một electron ($m_e = 9,11\\times 10^{-31}\\unit{kg}$, $e = 1,6\\times 10^{-19}\\unit{C}$) được tăng tốc từ trạng thái nghỉ qua hiệu điện thế $U = 100\\unit{V}$. Tính bước sóng de Broglie của electron (lấy $h = 6,626\\times 10^{-34}\\unit{J\\cdot s}$).',
-        solution:
-          'Động năng $K = eU = \\frac{p^2}{2m_e} \\Rightarrow p = \\sqrt{2m_e eU}$.\nBước sóng de Broglie:\n$$\\lambda = \\frac{h}{\\sqrt{2m_e eU}} = \\frac{6,626\\times 10^{-34}}{\\sqrt{2 \\cdot 9,11\\times 10^{-31} \\cdot 1,6\\times 10^{-19} \\cdot 100}} \\approx 1,23\\times 10^{-10}\\unit{m} = 1,23\\angstrom.$$',
-        answer: '$\\lambda \\approx 1,23\\angstrom$',
-      },
-    ],
-    relatedTopic: 'Vật lí hạt nhân',
-    tags: ['lượng tử', 'schrodinger', 'heisenberg', 'de broglie', 'spin', 'vướng víu'],
-  },
+  ...MODERN_PHYSICS_ENCYCLOPEDIA_LESSONS,
 
   // =========================================================================
   // 8. VẬT LÍ NGUYÊN TỬ, PHÂN TỬ & QUANG PHỔ
