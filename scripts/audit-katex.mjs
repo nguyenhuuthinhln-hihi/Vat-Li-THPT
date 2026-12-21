@@ -46,6 +46,7 @@ const TARGET_FILES_AND_DIRS = [
   path.join(ROOT_DIR, 'src', 'components', 'PhysicsMathToolbar.tsx'),
   path.join(ROOT_DIR, 'src', 'components', 'AiTutorWidget.tsx'),
   path.join(ROOT_DIR, 'src', 'components', 'KnowledgeView.tsx'),
+  path.join(ROOT_DIR, 'src', 'components', 'FormulaAtlasPanel.tsx'),
   path.join(ROOT_DIR, 'src', 'components', 'PhysicsToolkitPanel.tsx'),
 ];
 

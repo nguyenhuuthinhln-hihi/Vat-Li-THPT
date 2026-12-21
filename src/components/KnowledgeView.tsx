@@ -11,6 +11,7 @@ import {
   Copy,
   Globe2,
   KeyRound,
+  Layers,
   Lightbulb,
   Loader2,
   Play,
@@ -38,6 +39,7 @@ import {
   PHYSICS_DOMAINS,
 } from '../data/physicsDomains';
 import { aiLessonExpansionCache, geminiAiService } from '../services/geminiAi';
+import { FormulaAtlasPanel } from './FormulaAtlasPanel';
 import { MathRenderer } from './MathRenderer';
 import { PhysicsToolkitPanel } from './PhysicsToolkitPanel';
 
@@ -52,7 +54,7 @@ interface KnowledgeViewProps {
   onGoToExams?: () => void;
 }
 
-type TopSection = 'encyclopedia' | 'toolkit';
+type TopSection = 'encyclopedia' | 'atlas' | 'toolkit';
 type LevelFilter = 'all' | 'bookmarked' | KnowledgeLevel;
 type GradeSubFilter = 'all' | Grade;
 
@@ -213,6 +215,23 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
     };
   }, [lessons]);
 
+  const totalFormulaCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const l of lessons) {
+      for (const f of l.formulas) ids.add(f.id);
+    }
+    return ids.size;
+  }, [lessons]);
+
+  const handleOpenLessonFromAtlas = (lessonId: string) => {
+    setLevelFilter('all');
+    setGradeFilter('all');
+    setDomainFilter('all');
+    setSearchQuery('');
+    setSelectedLessonId(lessonId);
+    setTopSection('encyclopedia');
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Top Mode Switcher */}
@@ -230,12 +249,12 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
           </p>
         </div>
 
-        {/* Top Switch: Encyclopedia vs Physics Toolkit */}
-        <div className="inline-flex items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs shrink-0 self-start lg:self-auto">
+        {/* Top Switch: Encyclopedia vs Formula Atlas vs Physics Toolkit */}
+        <div className="inline-flex flex-wrap items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs shrink-0 self-start lg:self-auto gap-0.5">
           <button
             type="button"
             onClick={() => setTopSection('encyclopedia')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               topSection === 'encyclopedia'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -246,8 +265,20 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTopSection('atlas')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              topSection === 'atlas'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            Từ điển Công thức ({totalFormulaCount})
+          </button>
+          <button
+            type="button"
             onClick={() => setTopSection('toolkit')}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
               topSection === 'toolkit'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -259,8 +290,10 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
         </div>
       </div>
 
-      {/* ================= PHYSICS TOOLKIT VIEW ================= */}
-      {topSection === 'toolkit' ? (
+      {/* ================= FORMULA ATLAS / PHYSICS TOOLKIT VIEW ================= */}
+      {topSection === 'atlas' ? (
+        <FormulaAtlasPanel lessons={lessons} onOpenLesson={handleOpenLessonFromAtlas} />
+      ) : topSection === 'toolkit' ? (
         <PhysicsToolkitPanel />
       ) : (
         <>
