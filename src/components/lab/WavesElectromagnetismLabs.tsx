@@ -60,7 +60,9 @@ export const YoungInterferenceLab: React.FC = () => {
       ctx.clip();
 
       for (const sy of [s1Y, s2Y]) {
-        for (let r = (phase * wavePx) % wavePx; r < maxR; r += wavePx) {
+        const startR = (((phase * wavePx) % wavePx) + wavePx) % wavePx;
+        for (let r = startR; r < maxR; r += wavePx) {
+          if (r <= 0.5) continue;
           const alpha = Math.max(0.06, 0.52 * (1 - r / maxR));
           ctx.strokeStyle = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha.toFixed(3)})`;
           ctx.lineWidth = 1.6;
@@ -157,7 +159,7 @@ export const YoungInterferenceLab: React.FC = () => {
     };
 
     const loop = (now: number) => {
-      const dt = Math.min(0.04, (now - lastTs) / 1000);
+      const dt = Math.max(0, Math.min(0.04, (now - lastTs) / 1000));
       lastTs = now;
       if (running) phase += dt * 1.4;
       draw();

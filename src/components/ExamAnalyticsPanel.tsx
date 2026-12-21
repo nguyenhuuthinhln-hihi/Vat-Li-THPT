@@ -316,9 +316,9 @@ export const ExamAnalyticsPanel: React.FC<ExamAnalyticsPanelProps> = ({
               className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-bold text-slate-800 dark:text-slate-100 flex-1 min-w-0">
+                <div className="font-bold text-slate-800 dark:text-slate-100 flex-1 min-w-0 line-clamp-2">
                   <span className="text-indigo-600 dark:text-indigo-400 mr-1.5">Câu {qs.idx + 1}:</span>
-                  <MathRenderer text={qs.q.prompt.slice(0, 140)} />
+                  <MathRenderer text={qs.q.prompt} />
                 </div>
                 <span
                   className={`px-2.5 py-0.5 rounded-full font-mono font-extrabold shrink-0 ${

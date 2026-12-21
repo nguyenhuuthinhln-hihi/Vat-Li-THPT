@@ -1031,15 +1031,15 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       </div>
 
       {/* Mode Switcher Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
         {(
           [
             { id: 'matrix', title: 'Sinh đề Ma trận', sub: 'Chuẩn THPT · NB/TH/VD/VDC', icon: Grid2x2 },
             { id: 'bank', title: `Ngân hàng (${unifiedBankPool.length})`, sub: 'Lọc lớp · chuyên đề · thẻ', icon: Database },
             { id: 'manual', title: 'Soạn thủ công', sub: 'Thanh ký hiệu Vật lí + LaTeX', icon: Plus },
             { id: 'smart', title: 'Nhập nhanh', sub: 'Smart Parser 4 dạng', icon: Wand2 },
-            { id: 'upload', title: 'Tải .docx/.txt/.json', sub: 'Word OMML + Ảnh + Đáp án', icon: Upload },
-            { id: 'vision', title: 'Quét Ảnh / PDF', sub: 'Gemini Vision + pdfjs', icon: ScanLine },
+            { id: 'upload', title: 'Tải .docx / .txt / .json', sub: 'Word OMML + Ảnh + Đáp án', icon: Upload },
+            { id: 'vision', title: 'Quét từ Ảnh / PDF', sub: 'Gemini Vision + pdfjs', icon: ScanLine },
             { id: 'ai', title: 'AI theo chủ đề', sub: 'Gemini sinh nhanh', icon: Sparkles },
           ] as const
         ).map((tab) => {
