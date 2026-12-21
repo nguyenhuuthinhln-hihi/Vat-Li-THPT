@@ -1,26 +1,57 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiSettingsModal } from './components/AiSettingsModal';
 import { AiTutorWidget } from './components/AiTutorWidget';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
-import { DashboardView } from './components/DashboardView';
-import { ExamBuilderView } from './components/ExamBuilderView';
-import { ExamHubView } from './components/ExamHubView';
-import { ExamResultView } from './components/ExamResultView';
-import { ExamRunnerView } from './components/ExamRunnerView';
-import { GradingView } from './components/GradingView';
-import { KnowledgeView } from './components/KnowledgeView';
-import { LeaderboardView } from './components/LeaderboardView';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
-import { ProblemsetView } from './components/ProblemsetView';
-import { StatusView } from './components/StatusView';
-import { StudentManagerView } from './components/StudentManagerView';
-import { SyncSettingsView } from './components/SyncSettingsView';
-import { WrongBookView } from './components/WrongBookView';
 import { ENCYCLOPEDIA_LESSONS } from './data/encyclopediaLessons';
 import { SAMPLE_EXAMS } from './data/exams';
 import { SAMPLE_LESSONS } from './data/lessons';
 import { PHYSICS_PROBLEMS } from './data/problemset';
+
+// Code-split các trang chính bằng React.lazy để tăng tốc tải ban đầu trên GitHub Pages
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView })),
+);
+const KnowledgeView = lazy(() =>
+  import('./components/KnowledgeView').then((m) => ({ default: m.KnowledgeView })),
+);
+const VirtualLabView = lazy(() =>
+  import('./components/VirtualLabView').then((m) => ({ default: m.VirtualLabView })),
+);
+const ProblemsetView = lazy(() =>
+  import('./components/ProblemsetView').then((m) => ({ default: m.ProblemsetView })),
+);
+const StatusView = lazy(() =>
+  import('./components/StatusView').then((m) => ({ default: m.StatusView })),
+);
+const ExamHubView = lazy(() =>
+  import('./components/ExamHubView').then((m) => ({ default: m.ExamHubView })),
+);
+const ExamRunnerView = lazy(() =>
+  import('./components/ExamRunnerView').then((m) => ({ default: m.ExamRunnerView })),
+);
+const ExamResultView = lazy(() =>
+  import('./components/ExamResultView').then((m) => ({ default: m.ExamResultView })),
+);
+const LeaderboardView = lazy(() =>
+  import('./components/LeaderboardView').then((m) => ({ default: m.LeaderboardView })),
+);
+const WrongBookView = lazy(() =>
+  import('./components/WrongBookView').then((m) => ({ default: m.WrongBookView })),
+);
+const ExamBuilderView = lazy(() =>
+  import('./components/ExamBuilderView').then((m) => ({ default: m.ExamBuilderView })),
+);
+const GradingView = lazy(() =>
+  import('./components/GradingView').then((m) => ({ default: m.GradingView })),
+);
+const StudentManagerView = lazy(() =>
+  import('./components/StudentManagerView').then((m) => ({ default: m.StudentManagerView })),
+);
+const SyncSettingsView = lazy(() =>
+  import('./components/SyncSettingsView').then((m) => ({ default: m.SyncSettingsView })),
+);
 
 const ALL_LESSONS = [...SAMPLE_LESSONS, ...ENCYCLOPEDIA_LESSONS];
 import { firebaseSyncService } from './services/firebaseSync';
@@ -47,6 +78,7 @@ import type {
   SyncConnectionState,
   UserRole,
   ViolationEvent,
+  VirtualLabId,
 } from './types';
 import { getContestPhaseInfo, resolveExamContest } from './utils/contest';
 import { resolveExamSecurity } from './utils/examRandomizer';
@@ -59,6 +91,7 @@ import { applyAiEssayJudging, gradeExam } from './utils/scoring';
 const TEACHER_TABS: AppTab[] = [
   'dashboard',
   'knowledge',
+  'lab',
   'problemset',
   'status',
   'exams',
@@ -72,6 +105,7 @@ const TEACHER_TABS: AppTab[] = [
 const STUDENT_TABS: AppTab[] = [
   'dashboard',
   'knowledge',
+  'lab',
   'problemset',
   'status',
   'exams',
@@ -103,6 +137,7 @@ export const App: React.FC = () => {
   const [showChangePassword, setShowChangePassword] = useState(false);
   const [leaderboardExamId, setLeaderboardExamId] = useState<string | null>(null);
   const [openProblemId, setOpenProblemId] = useState<string | null>(null);
+  const [openLabId, setOpenLabId] = useState<VirtualLabId | null>(null);
   const [pendingJoinRoomCode, setPendingJoinRoomCode] = useState<string | null>(() =>
     parseJoinCodeFromHash(),
   );
@@ -821,6 +856,13 @@ export const App: React.FC = () => {
       />
 
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-24 md:pb-12">
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-20 text-sm font-bold text-slate-500 dark:text-slate-400">
+              Đang tải phân hệ Vật lí...
+            </div>
+          }
+        >
         {activeSession ? (
           <ExamRunnerView
             exam={activeSession.exam}
@@ -879,6 +921,17 @@ export const App: React.FC = () => {
                   )
                 }
                 onGoToExams={() => handleNavigate('problemset')}
+                onOpenLab={(labId) => {
+                  setOpenLabId(labId);
+                  handleNavigate('lab');
+                }}
+              />
+            )}
+
+            {activeTab === 'lab' && (
+              <VirtualLabView
+                initialLabId={openLabId}
+                onClearInitialLab={() => setOpenLabId(null)}
               />
             )}
 
@@ -1069,6 +1122,7 @@ export const App: React.FC = () => {
             )}
           </>
         )}
+        </Suspense>
       </main>
 
       <footer className="hidden md:block border-t border-slate-200/80 dark:border-slate-800/80 py-5 text-center text-xs text-slate-500 dark:text-slate-400">

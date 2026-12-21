@@ -5,6 +5,7 @@ export type UserRole = 'teacher' | 'student';
 export type AppTab =
   | 'dashboard'
   | 'knowledge'
+  | 'lab'
   | 'problemset'
   | 'status'
   | 'exams'
@@ -14,6 +15,15 @@ export type AppTab =
   | 'grading'
   | 'students'
   | 'sync';
+
+export type VirtualLabId =
+  | 'projectile'
+  | 'oscillator'
+  | 'young'
+  | 'lorentz'
+  | 'rlc'
+  | 'optics'
+  | 'analyzer';
 
 export interface UserAccount {
   id: string;

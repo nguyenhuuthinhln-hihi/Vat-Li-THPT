@@ -9,6 +9,7 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
+  FlaskConical,
   Globe2,
   KeyRound,
   Layers,
@@ -32,6 +33,7 @@ import type {
   KnowledgeLevel,
   Lesson,
   PhysicsDomainId,
+  VirtualLabId,
 } from '../types';
 import {
   KNOWLEDGE_LEVEL_META,
@@ -40,6 +42,7 @@ import {
 } from '../data/physicsDomains';
 import { aiLessonExpansionCache, geminiAiService } from '../services/geminiAi';
 import { FormulaAtlasPanel } from './FormulaAtlasPanel';
+import { getRecommendedLabForLesson } from './lab/labUtils';
 import { MathRenderer } from './MathRenderer';
 import { PhysicsToolkitPanel } from './PhysicsToolkitPanel';
 
@@ -52,6 +55,7 @@ interface KnowledgeViewProps {
   onToggleBookmark: (lessonId: string) => void;
   onToggleCompleted: (lessonId: string) => void;
   onGoToExams?: () => void;
+  onOpenLab?: (labId: VirtualLabId) => void;
 }
 
 type TopSection = 'encyclopedia' | 'atlas' | 'toolkit';
@@ -79,6 +83,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
   onToggleBookmark,
   onToggleCompleted,
   onGoToExams,
+  onOpenLab,
 }) => {
   const [topSection, setTopSection] = useState<TopSection>('encyclopedia');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
@@ -538,6 +543,23 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                           />
                           {bookmarkedIds.includes(activeLesson.id) ? 'Đã lưu' : 'Lưu bài'}
                         </button>
+
+                        {onOpenLab &&
+                          (() => {
+                            const recLab = getRecommendedLabForLesson(activeLesson);
+                            if (!recLab) return null;
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => onOpenLab(recLab.labId)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-cyan-600 hover:bg-cyan-700 text-white transition-all cursor-pointer"
+                                title={recLab.label}
+                              >
+                                <FlaskConical className="w-3.5 h-3.5" />
+                                Mở thí nghiệm minh họa
+                              </button>
+                            );
+                          })()}
 
                         {onGoToExams && (
                           <button

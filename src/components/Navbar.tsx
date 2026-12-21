@@ -8,6 +8,7 @@ import {
   Cloud,
   Code2,
   FilePlus2,
+  FlaskConical,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -43,6 +44,7 @@ interface NavItem {
 const TEACHER_NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
+  { id: 'lab', label: 'Phòng TN ảo', shortLabel: 'TN ảo', icon: FlaskConical },
   { id: 'problemset', label: 'Bài tập OJ', shortLabel: 'Bài tập', icon: Code2 },
   { id: 'status', label: 'Status', shortLabel: 'Status', icon: Activity },
   { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
@@ -56,6 +58,7 @@ const TEACHER_NAV_ITEMS: NavItem[] = [
 const STUDENT_NAV_ITEMS: NavItem[] = [
   { id: 'dashboard', label: 'Tổng quan', shortLabel: 'Tổng quan', icon: LayoutDashboard },
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
+  { id: 'lab', label: 'Phòng TN ảo', shortLabel: 'TN ảo', icon: FlaskConical },
   { id: 'problemset', label: 'Bài tập OJ', shortLabel: 'Bài tập', icon: Code2 },
   { id: 'status', label: 'Status', shortLabel: 'Status', icon: Activity },
   { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
