@@ -247,7 +247,19 @@ export const App: React.FC = () => {
     if (cfg) {
       void connectToFirebase(cfg);
     }
+    // Tự động đồng bộ lại bài làm lên Firestore khi thiết bị PWA có mạng trở lại
+    const handleBackOnline = () => {
+      const saved = firebaseSyncService.loadSavedConfig();
+      if (saved && firebaseSyncService.isConnected()) {
+        const latest = storageService.load();
+        void firebaseSyncService.pushSharedData(storageService.extractSharedData(latest));
+      } else if (saved) {
+        void connectToFirebase(saved);
+      }
+    };
+    window.addEventListener('online', handleBackOnline);
     return () => {
+      window.removeEventListener('online', handleBackOnline);
       void firebaseSyncService.disconnect();
     };
   }, [connectToFirebase]);
@@ -1067,6 +1079,7 @@ export const App: React.FC = () => {
               <GradingView
                 attempts={storage.attempts}
                 allExams={allExamsCombined}
+                problemSubmissions={storage.problemSubmissions}
                 currentTeacher={currentUser}
                 geminiConfig={geminiConfig}
                 onOpenAiSettings={() => setShowAiSettings(true)}
@@ -1078,6 +1091,8 @@ export const App: React.FC = () => {
               <StudentManagerView
                 accounts={storage.accounts}
                 attemptCountByStudent={attemptCountByStudent}
+                problems={PHYSICS_PROBLEMS}
+                problemSubmissions={storage.problemSubmissions}
                 onCreateStudent={handleCreateStudent}
                 onUpdateStudent={handleUpdateStudent}
                 onBulkCreateStudents={handleBulkCreateStudents}

@@ -306,9 +306,17 @@ async function postGenerateContent(
 }
 
 function isModelUnavailableError(status: number, message: string): boolean {
-  if (status === 404) return true;
+  if (status === 404 || status === 503 || status === 429 || status === 500 || status === 502 || status === 504) {
+    return true;
+  }
   const lower = message.toLowerCase();
   return (
+    lower.includes('high demand') ||
+    lower.includes('overloaded') ||
+    lower.includes('unavailable') ||
+    lower.includes('resource exhausted') ||
+    lower.includes('capacity') ||
+    lower.includes('try again') ||
     (status === 400 &&
       (lower.includes('model') ||
         lower.includes('not found') ||
@@ -334,35 +342,46 @@ async function callGeminiApiWithFallback(options: GeminiGenerateOptions): Promis
   if (primary.status === 401 || primary.status === 403) {
     throw new Error(`API Key không hợp lệ hoặc chưa được cấp quyền (${primary.message}).`);
   }
-  if (primary.status === 429) {
-    throw new Error(
-      'Đã chạm giới hạn lượt gọi miễn phí của Gemini API. Hãy đợi vài giây rồi thử lại.',
-    );
-  }
 
-  // Nếu model đang chọn chưa được kích hoạt trên key → tự động lấy danh sách model thực tế và fallback
+  // Nếu gặp 503 / high demand / 429 / 404 / quá tải → tự động lấy danh sách model khả dụng từ API Key và thử tuần tự từng model
   if (isModelUnavailableError(primary.status, primary.message)) {
     const listRes = await fetchAvailableGeminiModels(apiKey);
-    if (listRes.ok && listRes.models.length > 0) {
-      const candidates = listRes.models.filter((m) => m.id !== requestedModel);
-      const fallbackModel = pickPreferredFallbackModel(candidates);
-      if (fallbackModel) {
-        const retry = await postGenerateContent(apiKey, fallbackModel, options);
-        if (retry.ok) {
-          return {
-            text: retry.text,
-            modelUsed: fallbackModel,
-            fallbackFrom: requestedModel,
-            discoveredModels: listRes.models,
-          };
-        }
-        throw new Error(
-          `Model "${requestedModel}" chưa được kích hoạt và thử dự phòng "${fallbackModel}" cũng gặp lỗi (${retry.message}).`,
-        );
+    const discovered = listRes.ok ? listRes.models : (options.config.discoveredModels ?? []);
+    const mergedPool: GeminiModelOption[] = [];
+    const seen = new Set<string>([requestedModel]);
+
+    for (const m of [...discovered, ...GEMINI_MODEL_OPTIONS]) {
+      if (m && m.id && !seen.has(m.id)) {
+        seen.add(m.id);
+        mergedPool.push(m);
       }
     }
+
+    const sortedCandidates = [...mergedPool].sort((a, b) => {
+      const diff = rankModelForFallback(a.id) - rankModelForFallback(b.id);
+      return diff !== 0 ? diff : a.id.localeCompare(b.id);
+    });
+
+    const triedErrors: string[] = [`${requestedModel}: ${primary.message}`];
+    // Thử tuần tự tối đa 6 model dự phòng khả dụng nhất
+    for (const cand of sortedCandidates.slice(0, 6)) {
+      const retry = await postGenerateContent(apiKey, cand.id, options);
+      if (retry.ok) {
+        return {
+          text: retry.text,
+          modelUsed: cand.id,
+          fallbackFrom: requestedModel,
+          discoveredModels: discovered.length > 0 ? discovered : undefined,
+        };
+      }
+      if (retry.status === 401 || retry.status === 403) {
+        throw new Error(`API Key không hợp lệ hoặc chưa được cấp quyền (${retry.message}).`);
+      }
+      triedErrors.push(`${cand.id}: ${retry.message}`);
+    }
+
     throw new Error(
-      `Model "${requestedModel}" chưa được kích hoạt trên API Key này (${primary.message}). Hãy bấm "Làm mới danh sách model từ API Key" để chọn model khả dụng.`,
+      `Model "${requestedModel}" đang quá tải hoặc chưa khả dụng và đã tự động thử ${Math.min(6, sortedCandidates.length)} model dự phòng nhưng chưa thành công (${triedErrors[triedErrors.length - 1]}). Hãy thử lại sau vài giây.`,
     );
   }
 

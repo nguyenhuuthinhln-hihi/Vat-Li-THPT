@@ -19,12 +19,15 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { UserAccount } from '../types';
+import type { PhysicsProblem, ProblemSubmission, UserAccount } from '../types';
 import { generateRandomPassword, normalizeUsername } from '../services/storage';
+import { ClassroomMatrixPanel } from './ClassroomMatrixPanel';
 
 interface StudentManagerViewProps {
   accounts: UserAccount[];
   attemptCountByStudent: Record<string, number>;
+  problems?: PhysicsProblem[];
+  problemSubmissions?: ProblemSubmission[];
   onCreateStudent: (input: {
     fullName: string;
     className: string;
@@ -81,6 +84,8 @@ Lê Hoàng Cường,12A1,,123456`;
 export const StudentManagerView: React.FC<StudentManagerViewProps> = ({
   accounts,
   attemptCountByStudent,
+  problems = [],
+  problemSubmissions = [],
   onCreateStudent,
   onUpdateStudent,
   onBulkCreateStudents,
@@ -88,6 +93,7 @@ export const StudentManagerView: React.FC<StudentManagerViewProps> = ({
   onResetPassword,
   onDeleteStudent,
 }) => {
+  const [viewMode, setViewMode] = useState<'accounts' | 'matrix'>('accounts');
   const [createMode, setCreateMode] = useState<'single' | 'bulk'>('single');
   const [fullName, setFullName] = useState('');
   const [className, setClassName] = useState('12A1');
@@ -341,14 +347,48 @@ export const StudentManagerView: React.FC<StudentManagerViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Quản lý tài khoản học sinh
+            Quản lý Lớp học, Tài khoản &amp; Bài tập về nhà
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Chỉ Giáo viên mới có quyền cấp mới, chỉnh sửa, nhập hàng loạt từ CSV/Excel, khóa/mở khóa, đặt lại mật khẩu và xuất danh sách tài khoản.
+            Quản lý tài khoản học sinh theo lớp, giao bộ bài tập Problemset kèm hạn nộp và xem Bảng ma trận tiến độ lớp (Học sinh × Bài tập).
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs shrink-0 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setViewMode('accounts')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+              viewMode === 'accounts'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Tài khoản học sinh
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('matrix')}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold cursor-pointer ${
+              viewMode === 'matrix'
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-600 dark:text-slate-300'
+            }`}
+          >
+            Ma trận Bài tập Lớp
+          </button>
+        </div>
+      </div>
+
+      {viewMode === 'matrix' ? (
+        <ClassroomMatrixPanel
+          accounts={accounts}
+          problems={problems}
+          problemSubmissions={problemSubmissions}
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-end gap-2">
           <button
             type="button"
             onClick={handleExportCsv}
@@ -368,7 +408,6 @@ export const StudentManagerView: React.FC<StudentManagerViewProps> = ({
             Xuất .TXT
           </button>
         </div>
-      </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -916,6 +955,8 @@ export const StudentManagerView: React.FC<StudentManagerViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

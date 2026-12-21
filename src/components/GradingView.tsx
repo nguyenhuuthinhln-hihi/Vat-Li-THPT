@@ -15,16 +15,25 @@ import {
   Sparkles,
   Wand2,
 } from 'lucide-react';
-import type { EssayQuestion, Exam, ExamAttempt, GeminiConfig, UserAccount } from '../types';
+import type {
+  EssayQuestion,
+  Exam,
+  ExamAttempt,
+  GeminiConfig,
+  ProblemSubmission,
+  UserAccount,
+} from '../types';
 import { geminiAiService } from '../services/geminiAi';
 import { applyTeacherGrading, formatDuration, getResultVerdict } from '../utils/scoring';
 import { parseEssayAnswerPayload } from '../utils/visionUtils';
+import { ExamAnalyticsPanel } from './ExamAnalyticsPanel';
 import { MathRenderer } from './MathRenderer';
 import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
 interface GradingViewProps {
   attempts: ExamAttempt[];
   allExams: Exam[];
+  problemSubmissions?: ProblemSubmission[];
   currentTeacher: UserAccount;
   geminiConfig: GeminiConfig;
   onOpenAiSettings: () => void;
@@ -44,11 +53,13 @@ function downloadCsv(filename: string, content: string) {
 export const GradingView: React.FC<GradingViewProps> = ({
   attempts,
   allExams,
+  problemSubmissions = [],
   currentTeacher,
   geminiConfig,
   onOpenAiSettings,
   onSaveGradedAttempt,
 }) => {
+  const [viewMode, setViewMode] = useState<'grading' | 'analytics'>('grading');
   const [examFilter, setExamFilter] = useState('all');
   const [classFilter, setClassFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending_grading' | 'graded'>('all');
@@ -316,23 +327,61 @@ export const GradingView: React.FC<GradingViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Chấm bài &amp; Thống kê lớp học
+            Chấm bài &amp; Phân tích Khảo thí
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Theo dõi toàn bộ bài nộp của học sinh, chấm câu Tự luận, điều chỉnh điểm tổng, viết nhận xét và xuất bảng điểm CSV.
+            Chấm Tự luận (hỗ trợ ảnh vở viết tay AI Vision), xem phổ điểm Histogram, phân tích phương án nhiễu và cảnh báo bất thường.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportScoreboardCsv}
-          disabled={filteredAttempts.length === 0}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold disabled:opacity-40 cursor-pointer shrink-0"
-        >
-          <FileSpreadsheet className="w-4 h-4" />
-          Xuất bảng điểm lớp (.CSV)
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setViewMode('grading')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                viewMode === 'grading'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Chấm bài ({attempts.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('analytics')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                viewMode === 'analytics'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              Phân tích &amp; Telemetry
+            </button>
+          </div>
+
+          {viewMode === 'grading' && (
+            <button
+              type="button"
+              onClick={handleExportScoreboardCsv}
+              disabled={filteredAttempts.length === 0}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold disabled:opacity-40 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Xuất bảng điểm (.CSV)
+            </button>
+          )}
+        </div>
       </div>
+
+      {viewMode === 'analytics' ? (
+        <ExamAnalyticsPanel
+          allExams={allExams}
+          attempts={attempts}
+          problemSubmissions={problemSubmissions}
+        />
+      ) : (
+        <>
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -964,6 +1013,8 @@ export const GradingView: React.FC<GradingViewProps> = ({
           )}
         </section>
       </div>
+        </>
+      )}
     </div>
   );
 };
