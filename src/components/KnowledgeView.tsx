@@ -3,11 +3,13 @@ import {
   AlertTriangle,
   Bookmark,
   BookOpen,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Compass,
   Copy,
   FlaskConical,
   Globe2,
@@ -33,8 +35,12 @@ import type {
   KnowledgeLevel,
   Lesson,
   PhysicsDomainId,
+  PhysicsProblem,
+  ProblemSubmission,
   VirtualLabId,
+  WrongQuestionEntry,
 } from '../types';
+import { getDerivationsForLesson } from '../data/formulaDerivations';
 import {
   KNOWLEDGE_LEVEL_META,
   PHYSICS_DOMAIN_MAP,
@@ -45,6 +51,8 @@ import { FormulaAtlasPanel } from './FormulaAtlasPanel';
 import { getRecommendedLabForLesson } from './lab/labUtils';
 import { MathRenderer } from './MathRenderer';
 import { PhysicsToolkitPanel } from './PhysicsToolkitPanel';
+import { SkillTreePanel } from './SkillTreePanel';
+import { Sm2FlashcardsHub } from './Sm2FlashcardsHub';
 
 interface KnowledgeViewProps {
   lessons: Lesson[];
@@ -56,9 +64,13 @@ interface KnowledgeViewProps {
   onToggleCompleted: (lessonId: string) => void;
   onGoToExams?: () => void;
   onOpenLab?: (labId: VirtualLabId) => void;
+  problems?: PhysicsProblem[];
+  problemSubmissions?: ProblemSubmission[];
+  wrongBook?: WrongQuestionEntry[];
+  currentUserId?: string;
 }
 
-type TopSection = 'encyclopedia' | 'atlas' | 'toolkit';
+type TopSection = 'encyclopedia' | 'atlas' | 'skilltree' | 'flashcards' | 'toolkit';
 type LevelFilter = 'all' | 'bookmarked' | KnowledgeLevel;
 type GradeSubFilter = 'all' | Grade;
 
@@ -84,6 +96,10 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
   onToggleCompleted,
   onGoToExams,
   onOpenLab,
+  problems = [],
+  problemSubmissions = [],
+  wrongBook = [],
+  currentUserId = '',
 }) => {
   const [topSection, setTopSection] = useState<TopSection>('encyclopedia');
   const [levelFilter, setLevelFilter] = useState<LevelFilter>('all');
@@ -92,6 +108,7 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedLessonId, setSelectedLessonId] = useState<string>(lessons[0]?.id ?? '');
   const [openSolutions, setOpenSolutions] = useState<Record<string, boolean>>({});
+  const [openDerivations, setOpenDerivations] = useState<Record<string, boolean>>({});
   const [copiedFormulaId, setCopiedFormulaId] = useState<string | null>(null);
 
   // AI Biên soạn mở rộng state (có cache localStorage)
@@ -254,50 +271,92 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
           </p>
         </div>
 
-        {/* Top Switch: Encyclopedia vs Formula Atlas vs Physics Toolkit */}
+        {/* Top Switch: Encyclopedia | Formula Atlas | Skill Tree | Flashcards SM-2 | Physics Toolkit */}
         <div className="inline-flex flex-wrap items-center p-1 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xs shrink-0 self-start lg:self-auto gap-0.5">
           <button
             type="button"
             onClick={() => setTopSection('encyclopedia')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               topSection === 'encyclopedia'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
+            <BookOpen className="w-3.5 h-3.5" />
             12 Chuyên ngành ({lessons.length})
           </button>
           <button
             type="button"
             onClick={() => setTopSection('atlas')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               topSection === 'atlas'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Layers className="w-4 h-4" />
-            Từ điển Công thức ({totalFormulaCount})
+            <Layers className="w-3.5 h-3.5" />
+            Từ điển ({totalFormulaCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSection('skilltree')}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              topSection === 'skilltree'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" />
+            Skill Tree
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSection('flashcards')}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              topSection === 'flashcards'
+                ? 'bg-amber-500 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Brain className="w-3.5 h-3.5" />
+            Flashcards SM-2
           </button>
           <button
             type="button"
             onClick={() => setTopSection('toolkit')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
               topSection === 'toolkit'
                 ? 'bg-indigo-600 text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
-            <Wrench className="w-4 h-4" />
-            Physics Toolkit
+            <Wrench className="w-3.5 h-3.5" />
+            Toolkit
           </button>
         </div>
       </div>
 
-      {/* ================= FORMULA ATLAS / PHYSICS TOOLKIT VIEW ================= */}
+      {/* ================= SUB-VIEWS ================= */}
       {topSection === 'atlas' ? (
         <FormulaAtlasPanel lessons={lessons} onOpenLesson={handleOpenLessonFromAtlas} />
+      ) : topSection === 'skilltree' ? (
+        <SkillTreePanel
+          lessons={lessons}
+          completedLessonIds={completedIds}
+          problems={problems}
+          problemSubmissions={problemSubmissions}
+          currentUserId={currentUserId}
+          onOpenDomainLessons={(domId) => {
+            setDomainFilter(domId);
+            setLevelFilter('all');
+            setGradeFilter('all');
+            setSearchQuery('');
+            setTopSection('encyclopedia');
+          }}
+          onGoToProblemset={() => onGoToExams?.()}
+        />
+      ) : topSection === 'flashcards' ? (
+        <Sm2FlashcardsHub lessons={lessons} wrongBook={wrongBook} />
       ) : topSection === 'toolkit' ? (
         <PhysicsToolkitPanel />
       ) : (
@@ -749,6 +808,93 @@ export const KnowledgeView: React.FC<KnowledgeViewProps> = ({
                         ))}
                       </div>
                     </div>
+
+                    {/* 2B. Trình dẫn xuất công thức từng bước (Step-by-step Derivation) */}
+                    {(() => {
+                      const derivations = getDerivationsForLesson(activeLesson);
+                      if (derivations.length === 0) return null;
+                      return (
+                        <div className="space-y-2.5">
+                          {derivations.map((deriv) => {
+                            const isOpen = Boolean(openDerivations[deriv.id]);
+                            return (
+                              <div
+                                key={deriv.id}
+                                className="rounded-2xl border border-violet-200 dark:border-violet-500/30 bg-violet-50/50 dark:bg-violet-950/20 overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setOpenDerivations((prev) => ({
+                                      ...prev,
+                                      [deriv.id]: !prev[deriv.id],
+                                    }))
+                                  }
+                                  className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-violet-100/50 dark:hover:bg-violet-500/10 transition-colors cursor-pointer"
+                                >
+                                  <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-violet-900 dark:text-violet-200">
+                                    <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0" />
+                                    Xem chứng minh công thức: {deriv.title}
+                                  </div>
+                                  {isOpen ? (
+                                    <ChevronUp className="w-4 h-4 text-violet-600 shrink-0" />
+                                  ) : (
+                                    <ChevronDown className="w-4 h-4 text-violet-600 shrink-0" />
+                                  )}
+                                </button>
+
+                                {isOpen && (
+                                  <div className="px-4 pb-4 space-y-3 border-t border-violet-200/70 dark:border-violet-500/20 pt-3 text-xs sm:text-sm">
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                      <div className="rounded-xl bg-white/90 dark:bg-slate-900/80 border border-violet-200/70 dark:border-violet-500/20 p-2.5">
+                                        <span className="font-extrabold text-violet-700 dark:text-violet-300">
+                                          Định luật xuất phát:{' '}
+                                        </span>
+                                        <MathRenderer text={deriv.startingLaw} />
+                                      </div>
+                                      <div className="rounded-xl bg-white/90 dark:bg-slate-900/80 border border-amber-200/70 dark:border-amber-500/20 p-2.5">
+                                        <span className="font-extrabold text-amber-700 dark:text-amber-300">
+                                          Điều kiện gần đúng:{' '}
+                                        </span>
+                                        <MathRenderer text={deriv.approximations} />
+                                      </div>
+                                    </div>
+
+                                    <div className="space-y-2.5">
+                                      {deriv.steps.map((step, sIdx) => (
+                                        <div
+                                          key={sIdx}
+                                          className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-1.5"
+                                        >
+                                          <div className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                                            {step.title}
+                                          </div>
+                                          <div className="text-xs text-slate-700 dark:text-slate-300">
+                                            <MathRenderer text={step.explanation} />
+                                          </div>
+                                          <div className="overflow-x-auto pt-1">
+                                            <MathRenderer latex={step.latex} block />
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+
+                                    <div className="rounded-xl bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-300 dark:border-emerald-500/30 p-3 space-y-1">
+                                      <div className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
+                                        Kết luận:
+                                      </div>
+                                      <div className="overflow-x-auto">
+                                        <MathRenderer latex={deriv.conclusionLatex} block />
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                     {/* 3. Điều kiện áp dụng & Giới hạn mô hình */}
                     {activeLesson.applicableConditions &&

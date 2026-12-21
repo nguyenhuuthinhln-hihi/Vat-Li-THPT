@@ -925,6 +925,10 @@ export const App: React.FC = () => {
                   setOpenLabId(labId);
                   handleNavigate('lab');
                 }}
+                problems={PHYSICS_PROBLEMS}
+                problemSubmissions={storage.problemSubmissions}
+                wrongBook={personal.wrongBook}
+                currentUserId={currentUser.id}
               />
             )}
 
