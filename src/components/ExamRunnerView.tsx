@@ -53,6 +53,7 @@ import {
   serializeEssayAnswerPayload,
 } from '../utils/visionUtils';
 import { MathRenderer } from './MathRenderer';
+import { InExamWorkspaceTools } from './InExamWorkspaceTools';
 import {
   insertPhysicsSnippetIntoText,
   PhysicsMathToolbar,
@@ -1361,6 +1362,8 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           </div>
         </div>
       )}
+      {/* Công cụ làm bài nổi kéo thả (Máy tính, Đồ thị, Bảng nháp, Thứ nguyên) — không kích hoạt cảnh báo chống gian lận */}
+      {!isLocked && <InExamWorkspaceTools contextKey={`exam_${exam.id}_${currentQuestion.id}`} />}
     </div>
   );
 };

@@ -47,6 +47,7 @@ import {
 } from '../utils/physicsJudgeEngine';
 import { formatDuration } from '../utils/scoring';
 import { MathRenderer } from './MathRenderer';
+import { InExamWorkspaceTools } from './InExamWorkspaceTools';
 import { VerdictBadge } from './VerdictBadge';
 
 interface ProblemsetViewProps {
@@ -1430,6 +1431,7 @@ export const ProblemsetView: React.FC<ProblemsetViewProps> = ({
             </div>
           </div>
         </div>
+        <InExamWorkspaceTools contextKey={`prob_${activeProblem.id}`} />
       </div>
     );
   }
@@ -1798,6 +1800,7 @@ export const ProblemsetView: React.FC<ProblemsetViewProps> = ({
           </table>
         </div>
       </div>
+      <InExamWorkspaceTools contextKey="problemset_archive" />
     </div>
   );
 };
