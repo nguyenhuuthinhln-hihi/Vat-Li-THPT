@@ -15,6 +15,7 @@ import {
   Moon,
   RotateCcw,
   Sun,
+  Swords,
   Trophy,
   Users,
 } from 'lucide-react';
@@ -46,6 +47,7 @@ const TEACHER_NAV_ITEMS: NavItem[] = [
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
   { id: 'lab', label: 'Phòng TN ảo', shortLabel: 'TN ảo', icon: FlaskConical },
   { id: 'problemset', label: 'Bài tập OJ', shortLabel: 'Bài tập', icon: Code2 },
+  { id: 'arena', label: 'Đấu trường 1v1', shortLabel: 'Arena', icon: Swords },
   { id: 'status', label: 'Status', shortLabel: 'Status', icon: Activity },
   { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
   { id: 'leaderboard', label: 'Bảng xếp hạng', shortLabel: 'BXH', icon: Trophy },
@@ -60,6 +62,7 @@ const STUDENT_NAV_ITEMS: NavItem[] = [
   { id: 'knowledge', label: 'Kho kiến thức', shortLabel: 'Kiến thức', icon: BookOpen },
   { id: 'lab', label: 'Phòng TN ảo', shortLabel: 'TN ảo', icon: FlaskConical },
   { id: 'problemset', label: 'Bài tập OJ', shortLabel: 'Bài tập', icon: Code2 },
+  { id: 'arena', label: 'Đấu trường 1v1', shortLabel: 'Arena', icon: Swords },
   { id: 'status', label: 'Status', shortLabel: 'Status', icon: Activity },
   { id: 'exams', label: 'Đề thi', shortLabel: 'Đề thi', icon: ClipboardList },
   { id: 'leaderboard', label: 'Bảng xếp hạng', shortLabel: 'BXH', icon: Trophy },

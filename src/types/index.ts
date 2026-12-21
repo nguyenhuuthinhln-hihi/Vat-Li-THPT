@@ -7,6 +7,7 @@ export type AppTab =
   | 'knowledge'
   | 'lab'
   | 'problemset'
+  | 'arena'
   | 'status'
   | 'exams'
   | 'leaderboard'
@@ -387,6 +388,62 @@ export interface ProblemReport {
   teacherNote?: string;
   createdAt: string;
   resolvedAt?: string;
+}
+
+// ===================== 1v1 LOCKOUT DUEL ARENA =====================
+export interface DuelEventItem {
+  id: string;
+  timestamp: string;
+  text: string;
+  side: 'host' | 'guest' | 'system';
+}
+
+export interface DuelRoomState {
+  roomCode: string;
+  mode: 'pvp' | 'bot';
+  status: 'waiting' | 'active' | 'finished';
+  createdAt: string;
+  startedAt?: string;
+  durationSeconds: number; // 1200s = 20 phút
+  hostId: string;
+  hostName: string;
+  hostRating: number;
+  guestId?: string;
+  guestName?: string;
+  guestRating?: number;
+  problemIds: string[]; // 5 bài (100..500 điểm)
+  problemPoints: number[]; // [100, 200, 300, 400, 500]
+  locks: Record<string, { winnerSide: 'host' | 'guest'; winnerName: string; lockedAt: string }>;
+  hostScore: number;
+  guestScore: number;
+  events: DuelEventItem[];
+}
+
+// ===================== POLYGON STUDIO — MULTI-PART IPhO =====================
+export interface IphoProblemPart {
+  partCode: 'A' | 'B' | 'C' | 'D';
+  prompt: string;
+  inputType: 'numeric_unit' | 'symbolic';
+  correctValue?: number;
+  unit?: string;
+  tolerancePercent: number;
+  canonicalFormula?: string;
+  variables?: SymbolicVariableSpec[];
+  /** Công thức liên hệ Error Carried Forward (VD: "0.5 * 2 * A^2" dùng giá trị thí sinh nhập ở phần A) */
+  ecfFormula?: string;
+  points: number;
+}
+
+export interface MultiPartIphoProblem {
+  id: string;
+  code: string;
+  title: string;
+  domainId: PhysicsDomainId;
+  rating: number;
+  introStatement: string;
+  parts: IphoProblemPart[];
+  createdBy: string;
+  createdAt: string;
 }
 
 export interface EssayRubricBreakdown {

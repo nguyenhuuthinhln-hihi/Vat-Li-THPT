@@ -22,6 +22,9 @@ const VirtualLabView = lazy(() =>
 const ProblemsetView = lazy(() =>
   import('./components/ProblemsetView').then((m) => ({ default: m.ProblemsetView })),
 );
+const ArenaView = lazy(() =>
+  import('./components/ArenaView').then((m) => ({ default: m.ArenaView })),
+);
 const StatusView = lazy(() =>
   import('./components/StatusView').then((m) => ({ default: m.StatusView })),
 );
@@ -93,6 +96,7 @@ const TEACHER_TABS: AppTab[] = [
   'knowledge',
   'lab',
   'problemset',
+  'arena',
   'status',
   'exams',
   'leaderboard',
@@ -107,6 +111,7 @@ const STUDENT_TABS: AppTab[] = [
   'knowledge',
   'lab',
   'problemset',
+  'arena',
   'status',
   'exams',
   'leaderboard',
@@ -953,6 +958,17 @@ export const App: React.FC = () => {
                 onRejudgeProblemOnly={handleRejudgeProblemOnly}
                 onCreateReport={handleCreateProblemReport}
                 onGoToStatus={() => handleNavigate('status')}
+              />
+            )}
+
+            {activeTab === 'arena' && (
+              <ArenaView
+                currentUser={currentUser}
+                problems={PHYSICS_PROBLEMS.map((p) =>
+                  resolveEffectiveProblem(p, storage.problemOverrides[p.id]),
+                )}
+                submissions={storage.problemSubmissions}
+                syncState={syncState}
               />
             )}
 

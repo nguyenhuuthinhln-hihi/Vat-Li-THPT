@@ -48,6 +48,7 @@ import {
 import { formatDuration } from '../utils/scoring';
 import { MathRenderer } from './MathRenderer';
 import { InExamWorkspaceTools } from './InExamWorkspaceTools';
+import { PolygonStudioModal } from './PolygonStudioModal';
 import { VerdictBadge } from './VerdictBadge';
 
 interface ProblemsetViewProps {
@@ -128,6 +129,7 @@ export const ProblemsetView: React.FC<ProblemsetViewProps> = ({
   const [selectedProblemId, setSelectedProblemId] = useState<string | null>(
     initialProblemId ?? null,
   );
+  const [showPolygonStudio, setShowPolygonStudio] = useState(false);
 
   // Submission form state
   const [textAnswer, setTextAnswer] = useState('');
@@ -1454,14 +1456,24 @@ export const ProblemsetView: React.FC<ProblemsetViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onGoToStatus}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 shadow-2xs self-start lg:self-auto cursor-pointer"
-        >
-          <Clock className="w-4 h-4 text-indigo-500" />
-          Nhật ký nộp bài (Status · {submissions.length})
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          <button
+            type="button"
+            onClick={() => setShowPolygonStudio(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4" />
+            Polygon Studio (IPhO Đa phần &amp; ECF)
+          </button>
+          <button
+            type="button"
+            onClick={onGoToStatus}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-100 shadow-2xs cursor-pointer"
+          >
+            <Clock className="w-4 h-4 text-indigo-500" />
+            Nhật ký nộp bài (Status · {submissions.length})
+          </button>
+        </div>
       </div>
 
       {/* KPI Summary Cards */}
@@ -1801,6 +1813,12 @@ export const ProblemsetView: React.FC<ProblemsetViewProps> = ({
         </div>
       </div>
       <InExamWorkspaceTools contextKey="problemset_archive" />
+      {showPolygonStudio && (
+        <PolygonStudioModal
+          currentUser={currentUser}
+          onClose={() => setShowPolygonStudio(false)}
+        />
+      )}
     </div>
   );
 };

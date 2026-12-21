@@ -13,6 +13,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type {
+  DuelRoomState,
   Exam,
   ExamAttempt,
   ExamContestConfig,
@@ -499,5 +500,37 @@ export const firebaseSyncService = {
 
   isConnected(): boolean {
     return dbInstance !== null;
+  },
+
+  async upsertDuelRoom(room: DuelRoomState): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (!dbInstance) return { ok: false, error: 'Chưa kết nối Firebase.' };
+    try {
+      await setDoc(doc(dbInstance, 'duel_rooms', room.roomCode), sanitizeForFirestore(room));
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Lỗi đồng bộ phòng đấu.' };
+    }
+  },
+
+  async fetchDuelRoom(roomCode: string): Promise<DuelRoomState | null> {
+    if (!dbInstance) return null;
+    try {
+      const snap = await getDoc(doc(dbInstance, 'duel_rooms', roomCode.toUpperCase()));
+      return snap.exists() ? (snap.data() as DuelRoomState) : null;
+    } catch {
+      return null;
+    }
+  },
+
+  subscribeDuelRoom(
+    roomCode: string,
+    onUpdate: (room: DuelRoomState) => void,
+  ): (() => void) | null {
+    if (!dbInstance) return null;
+    return onSnapshot(doc(dbInstance, 'duel_rooms', roomCode.toUpperCase()), (snap) => {
+      if (snap.exists()) {
+        onUpdate(snap.data() as DuelRoomState);
+      }
+    });
   },
 };
