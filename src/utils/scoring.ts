@@ -17,6 +17,7 @@ import type {
   UserAnswer,
   ViolationEvent,
 } from '../types';
+import { hasEssayAnswerContent } from './visionUtils';
 
 /**
  * Trọng số chuẩn cấu trúc đề thi tốt nghiệp THPT (Bộ GD&ĐT) + Tự luận:
@@ -202,10 +203,10 @@ export function evaluateQuestion(
     };
   }
 
-  // essay (sẽ được AI tự động chấm hoặc Giáo viên chấm)
+  // essay (sẽ được AI tự động chấm hoặc Giáo viên chấm; hỗ trợ cả gõ chữ LaTeX lẫn ảnh chụp vở viết tay)
   const q = question as EssayQuestion;
   const rawStr = typeof answer === 'string' ? answer : '';
-  const isAnswered = rawStr.trim().length > 0;
+  const isAnswered = hasEssayAnswerContent(rawStr);
   return {
     questionId: q.id,
     questionType: 'essay',
@@ -463,6 +464,9 @@ export function isQuestionAnswered(question: Question, answer: UserAnswer | unde
       typeof obj.c === 'boolean' ||
       typeof obj.d === 'boolean'
     );
+  }
+  if (question.type === 'essay') {
+    return hasEssayAnswerContent(answer);
   }
   return typeof answer === 'string' && answer.trim().length > 0;
 }

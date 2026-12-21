@@ -15,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ScanLine,
   Settings,
   ShieldAlert,
   Snowflake,
@@ -59,6 +60,7 @@ import {
   SAMPLE_JSON_TEMPLATE,
   SAMPLE_SMART_TEXT,
 } from '../utils/examParser';
+import { parseDocxExamFile } from '../utils/docxExamParser';
 import { MathRenderer } from './MathRenderer';
 import {
   insertPhysicsSnippetIntoText,
@@ -68,6 +70,7 @@ import {
 import { MatrixGeneratorPanel } from './MatrixGeneratorPanel';
 import { QuestionBankPanel } from './QuestionBankPanel';
 import { QuestionTagsBadge } from './QuestionTagsBadge';
+import { VisionExamDigitizerPanel } from './VisionExamDigitizerPanel';
 
 interface ExamBuilderViewProps {
   editingExam: Exam | null;
@@ -83,7 +86,7 @@ interface ExamBuilderViewProps {
   onDeleteBankQuestion: (questionId: string) => void;
 }
 
-type BuilderTab = 'matrix' | 'bank' | 'manual' | 'smart' | 'upload' | 'ai';
+type BuilderTab = 'matrix' | 'bank' | 'manual' | 'smart' | 'upload' | 'vision' | 'ai';
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
@@ -388,8 +391,33 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
+      const lowerName = file.name.toLowerCase();
+      if (lowerName.endsWith('.docx')) {
+        const docxRes = await parseDocxExamFile(
+          file,
+          grade === 'all' ? undefined : grade,
+        );
+        setParseWarnings(docxRes.warnings);
+        if (docxRes.questions.length === 0) {
+          setUploadError(
+            docxRes.warnings[0] ||
+              'Không nhận diện được câu hỏi nào trong file Word (.docx). Hãy kiểm tra định dạng "Câu 1:" / "Bài 1:" hoặc thử tab "Quét từ Ảnh / PDF".',
+          );
+          return;
+        }
+        if (!editingExam) {
+          setTitle(file.name.replace(/\.[^.]+$/, ''));
+        }
+        setQuestions(docxRes.questions);
+        setStatusMessage({
+          type: 'ok',
+          text: `Đã đọc file Word "${file.name}": ${docxRes.questions.length} câu hỏi (${docxRes.ommlCount} công thức OMML → LaTeX, ${docxRes.imageCount} hình ảnh nhúng).`,
+        });
+        return;
+      }
+
       const text = await file.text();
-      if (file.name.toLowerCase().endsWith('.json')) {
+      if (lowerName.endsWith('.json')) {
         const res = parseExamJsonFile(text);
         if (!res.ok) {
           setUploadError(res.error);
@@ -1003,14 +1031,15 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
       </div>
 
       {/* Mode Switcher Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
         {(
           [
             { id: 'matrix', title: 'Sinh đề Ma trận', sub: 'Chuẩn THPT · NB/TH/VD/VDC', icon: Grid2x2 },
             { id: 'bank', title: `Ngân hàng (${unifiedBankPool.length})`, sub: 'Lọc lớp · chuyên đề · thẻ', icon: Database },
             { id: 'manual', title: 'Soạn thủ công', sub: 'Thanh ký hiệu Vật lí + LaTeX', icon: Plus },
             { id: 'smart', title: 'Nhập nhanh', sub: 'Smart Parser 4 dạng', icon: Wand2 },
-            { id: 'upload', title: 'Tải .txt / .json', sub: 'Có file mẫu chuẩn', icon: Upload },
+            { id: 'upload', title: 'Tải .docx/.txt/.json', sub: 'Word OMML + Ảnh + Đáp án', icon: Upload },
+            { id: 'vision', title: 'Quét Ảnh / PDF', sub: 'Gemini Vision + pdfjs', icon: ScanLine },
             { id: 'ai', title: 'AI theo chủ đề', sub: 'Gemini sinh nhanh', icon: Sparkles },
           ] as const
         ).map((tab) => {
@@ -1299,15 +1328,15 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           <div className="rounded-2xl border-2 border-dashed border-indigo-300 dark:border-indigo-500/40 bg-indigo-50/40 dark:bg-indigo-950/20 p-8 text-center">
             <Upload className="w-10 h-10 text-indigo-500 mx-auto mb-3" />
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Chọn file đề thi .txt hoặc .json từ máy tính
+              Chọn file đề thi Word (.docx), .txt hoặc .json từ thiết bị
             </h3>
             <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-              Hệ thống tự đọc đủ 4 dạng câu hỏi (gồm cả Tự luận) và hiển thị xem trước ngay bên dưới.
+              Hỗ trợ giải nén trực tiếp file Word (.docx): tự trích xuất hình vẽ &amp; ảnh công thức, chuyển Word Equation (OMML) sang LaTeX KaTeX, nhận diện cả <code>Câu 1:</code> / <code>Bài 1.</code> và tự gắn bảng <code>ĐÁP ÁN</code> cuối file.
             </p>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".txt,.json,text/plain,application/json"
+              accept=".docx,.txt,.json,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,application/json"
               onChange={handleFileUpload}
               className="hidden"
             />
@@ -1356,6 +1385,29 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 2B: GEMINI VISION EXAM DIGITIZER (IMAGE / PDF) */}
+      {activeTab === 'vision' && (
+        <VisionExamDigitizerPanel
+          geminiConfig={geminiConfig}
+          defaultGrade={grade === 'all' ? 12 : grade}
+          onOpenAiSettings={onOpenAiSettings}
+          onImportToExam={(incoming) => {
+            setQuestions((prev) => [...prev, ...incoming]);
+            setStatusMessage({
+              type: 'ok',
+              text: `Đã nạp ${incoming.length} câu hỏi quét từ Ảnh/PDF vào đề thi hiện tại!`,
+            });
+          }}
+          onImportToBank={(incoming) => {
+            onSaveQuestionsToBank(incoming);
+            setStatusMessage({
+              type: 'ok',
+              text: `Đã lưu ${incoming.length} câu hỏi quét từ Ảnh/PDF vào Ngân hàng câu hỏi!`,
+            });
+          }}
+        />
       )}
 
       {/* TAB 3: MANUAL BUILDER WITH LIVE LATEX PREVIEW */}
@@ -2085,6 +2137,18 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                   <div className="text-slate-900 dark:text-slate-100">
                     <MathRenderer text={q.prompt} />
                   </div>
+                  {q.images && q.images.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {q.images.map((src, imgIdx) => (
+                        <img
+                          key={imgIdx}
+                          src={src}
+                          alt={`Hình câu ${idx + 1}-${imgIdx + 1}`}
+                          className="max-h-28 rounded-lg border border-slate-200 dark:border-slate-700 bg-white p-0.5 object-contain"
+                        />
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"

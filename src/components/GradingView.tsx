@@ -18,6 +18,7 @@ import {
 import type { EssayQuestion, Exam, ExamAttempt, GeminiConfig, UserAccount } from '../types';
 import { geminiAiService } from '../services/geminiAi';
 import { applyTeacherGrading, formatDuration, getResultVerdict } from '../utils/scoring';
+import { parseEssayAnswerPayload } from '../utils/visionUtils';
 import { MathRenderer } from './MathRenderer';
 import { VERDICT_META, VerdictBadge } from './VerdictBadge';
 
@@ -66,7 +67,13 @@ export const GradingView: React.FC<GradingViewProps> = ({
   const [aiGradingLoading, setAiGradingLoading] = useState(false);
   const [aiGradingError, setAiGradingError] = useState('');
   const [aiSuggestion, setAiSuggestion] = useState<{
-    essaySuggestions: Array<{ questionId: string; suggestedScore: number; note: string }>;
+    essaySuggestions: Array<{
+      questionId: string;
+      suggestedScore: number;
+      note: string;
+      transcribedLatex?: string;
+      mistakeHighlight?: string;
+    }>;
     overallComment: string;
     modelUsed: string;
     fallbackFrom?: string;
@@ -650,12 +657,26 @@ export const GradingView: React.FC<GradingViewProps> = ({
                           Điểm tự luận AI đề xuất:
                         </div>
                         {aiSuggestion.essaySuggestions.map((s, i) => (
-                          <div key={s.questionId} className="text-slate-700 dark:text-slate-200">
-                            • <strong>Câu tự luận {i + 1}:</strong>{' '}
-                            <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
-                              {s.suggestedScore} đ
-                            </span>
-                            {s.note ? ` — ${s.note}` : ''}
+                          <div key={s.questionId} className="text-slate-700 dark:text-slate-200 space-y-1">
+                            <div>
+                              • <strong>Câu tự luận {i + 1}:</strong>{' '}
+                              <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                {s.suggestedScore} đ
+                              </span>
+                              {s.note ? ` — ${s.note}` : ''}
+                            </div>
+                            {s.transcribedLatex && (
+                              <div className="ml-3 p-2 rounded-lg bg-sky-50/70 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/30">
+                                <span className="font-bold text-sky-700 dark:text-sky-300">Phiên âm viết tay: </span>
+                                <MathRenderer text={s.transcribedLatex} />
+                              </div>
+                            )}
+                            {s.mistakeHighlight && (
+                              <div className="ml-3 p-2 rounded-lg bg-rose-50/70 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200">
+                                <strong>Dòng biến đổi sai: </strong>
+                                <MathRenderer text={s.mistakeHighlight} />
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -735,10 +756,8 @@ export const GradingView: React.FC<GradingViewProps> = ({
                     const qObj = activeExamObj?.questions.find(
                       (q) => q.id === res.questionId,
                     ) as EssayQuestion | undefined;
-                    const studentAnswerText =
-                      typeof res.userAnswer === 'string' && res.userAnswer.trim()
-                        ? res.userAnswer
-                        : '(Học sinh bỏ trống câu này)';
+                    const parsedEssay = parseEssayAnswerPayload(res.userAnswer);
+                    const studentAnswerText = parsedEssay.text.trim();
 
                     return (
                       <div
@@ -763,15 +782,51 @@ export const GradingView: React.FC<GradingViewProps> = ({
                           </div>
                         )}
 
-                        {/* Student Response */}
-                        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3.5 space-y-1">
+                        {/* Student Response (Text + Handwritten Notebook Photo) */}
+                        <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-3.5 space-y-2">
                           <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
                             Bài làm của học sinh:
                           </div>
-                          <div className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
-                            <MathRenderer text={studentAnswerText} />
-                          </div>
+                          {studentAnswerText ? (
+                            <div className="text-sm text-slate-800 dark:text-slate-100 leading-relaxed whitespace-pre-wrap">
+                              <MathRenderer text={studentAnswerText} />
+                            </div>
+                          ) : !parsedEssay.imageDataUrl ? (
+                            <div className="text-sm text-slate-400 italic">
+                              (Học sinh bỏ trống câu này)
+                            </div>
+                          ) : null}
+                          {parsedEssay.imageDataUrl && (
+                            <div className="space-y-1.5">
+                              <div className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400">
+                                Ảnh chụp vở viết tay của học sinh:
+                              </div>
+                              <img
+                                src={parsedEssay.imageDataUrl}
+                                alt={`Ảnh bài viết tay câu ${idx + 1}`}
+                                className="max-h-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white object-contain"
+                              />
+                            </div>
+                          )}
                         </div>
+
+                        {/* AI Vision Transcription & Mistake Highlight */}
+                        {res.aiCriteria?.transcribedLatex && (
+                          <div className="rounded-xl bg-sky-50/70 dark:bg-sky-500/10 border border-sky-200 dark:border-sky-500/30 p-3 text-xs space-y-1">
+                            <div className="font-extrabold text-sky-800 dark:text-sky-300">
+                              AI Vision phiên âm chữ viết tay → LaTeX:
+                            </div>
+                            <div className="whitespace-pre-wrap leading-relaxed text-slate-800 dark:text-slate-100">
+                              <MathRenderer text={res.aiCriteria.transcribedLatex} />
+                            </div>
+                          </div>
+                        )}
+                        {res.aiCriteria?.mistakeHighlight && (
+                          <div className="rounded-xl bg-rose-50/70 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 p-3 text-xs text-rose-800 dark:text-rose-200">
+                            <strong>AI chỉ ra lỗi biến đổi: </strong>
+                            <MathRenderer text={res.aiCriteria.mistakeHighlight} />
+                          </div>
+                        )}
 
                         {/* AI Judge Pre-grading Feedback (if already judged by Gemini) */}
                         {res.aiFeedback && (

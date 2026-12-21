@@ -85,7 +85,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <>
       <header className="sticky top-0 z-40 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+        <div className="max-w-[1440px] mx-auto px-3 sm:px-5 h-16 flex items-center justify-between gap-2">
           {/* Brand */}
           <button
             type="button"
@@ -105,8 +105,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
           </button>
 
-          {/* Desktop Navigation */}
-          <nav className="hidden md:flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/60 dark:border-slate-800 overflow-x-auto">
+          {/* Desktop Navigation — chống cắt chữ "AI & Sync" bằng min-w-0 flex-1 + shrink-0 từng nút */}
+          <nav className="hidden md:flex items-center gap-0.5 bg-slate-100/90 dark:bg-slate-900 p-1 rounded-xl border border-slate-200/60 dark:border-slate-800 min-w-0 overflow-x-auto">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
@@ -123,13 +123,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onTabChange(item.id)}
-                  className={`relative flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-lg text-xs xl:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`relative shrink-0 flex items-center gap-1 px-2 xl:px-2.5 py-1.5 rounded-lg text-[11px] xl:text-xs font-semibold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
                       ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 shadow-sm'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span className="2xl:hidden">{item.shortLabel}</span>
                   <span className="hidden 2xl:inline">{item.label}</span>
                   {badge > 0 && (

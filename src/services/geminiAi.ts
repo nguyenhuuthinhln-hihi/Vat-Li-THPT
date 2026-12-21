@@ -22,6 +22,7 @@ import {
   parseCognitiveLevelText,
   type MatrixSlotRequest,
 } from '../utils/physicsTaxonomy';
+import { dataUrlToInlineData, parseEssayAnswerPayload } from '../utils/visionUtils';
 
 const GEMINI_CONFIG_KEY = 'vatli_thpt_gemini_config_v1';
 const GEMINI_CONFIG_SCHEMA_VERSION = 2;
@@ -227,9 +228,13 @@ export async function fetchAvailableGeminiModels(
   return { ok: true, models: filtered };
 }
 
+type GeminiApiPart =
+  | { text: string }
+  | { inline_data: { mime_type: string; data: string } };
+
 interface GeminiApiContent {
   role: 'user' | 'model';
-  parts: Array<{ text: string }>;
+  parts: GeminiApiPart[];
 }
 
 interface GeminiGenerateOptions {
@@ -916,23 +921,34 @@ Cấu trúc từng dạng trong mảng "questions":
       }>;
     },
   ): Promise<{
-    essaySuggestions: Array<{ questionId: string; suggestedScore: number; note: string }>;
+    essaySuggestions: Array<{
+      questionId: string;
+      suggestedScore: number;
+      note: string;
+      transcribedLatex?: string;
+      mistakeHighlight?: string;
+    }>;
     overallComment: string;
     modelUsed: string;
     fallbackFrom?: string;
   }> {
     const { attempt, essayItems } = params;
 
-    const essayPayload = essayItems.map((e, i) => ({
-      index: i + 1,
-      questionId: e.questionId,
-      maxPoints: e.maxPoints,
-      prompt: e.question?.prompt || '(Không rõ đề bài)',
-      sampleAnswer: e.question?.sampleAnswer || e.question?.explanation || '',
-      studentAnswer: e.studentAnswer || '(Học sinh bỏ trống)',
-    }));
+    const parts: GeminiApiPart[] = [];
+    const essayPayload = essayItems.map((e, i) => {
+      const parsedAns = parseEssayAnswerPayload(e.studentAnswer);
+      return {
+        index: i + 1,
+        questionId: e.questionId,
+        maxPoints: e.maxPoints,
+        prompt: e.question?.prompt || '(Không rõ đề bài)',
+        sampleAnswer: e.question?.sampleAnswer || e.question?.explanation || '',
+        studentText: parsedAns.text.trim() || (parsedAns.imageDataUrl ? '(Xem ảnh vở viết tay đính kèm)' : '(Học sinh bỏ trống)'),
+        hasHandwrittenPhoto: Boolean(parsedAns.imageDataUrl),
+      };
+    });
 
-    const prompt = `Bạn là trợ lý chấm bài Vật lí THPT hỗ trợ Giáo viên đánh giá công tâm, khích lệ và chính xác.
+    const prompt = `Bạn là trợ lý chấm bài Vật lí THPT đa phương thức (Gemini Vision) hỗ trợ Giáo viên đánh giá công tâm, chính xác.
 Thông tin bài làm:
 - Học sinh: ${attempt.studentName} (Lớp ${attempt.studentClass})
 - Đề thi: ${attempt.examTitle}
@@ -940,28 +956,53 @@ Thông tin bài làm:
 - Danh sách câu Tự luận cần gợi ý chấm:
 ${JSON.stringify(essayPayload, null, 2)}
 
-Hãy trả về DUY NHẤT một JSON Object có cấu trúc:
+Nếu câu nào có đính kèm ảnh chụp vở viết tay bên dưới:
+1. Đọc kỹ chữ viết tay trên ảnh, phiên âm lại toàn bộ các bước giải sang chuẩn LaTeX ($...$) vào trường "transcribedLatex".
+2. Đối chiếu chặt chẽ với biểu điểm/đáp án mẫu, đề xuất điểm từng ý (tổng nằm trong [0, maxPoints]).
+3. Chỉ rõ dòng/bước học sinh biến đổi sai (nếu có) vào trường "mistakeHighlight".
+
+Trả về DUY NHẤT một JSON Object:
 {
   "essaySuggestions": [
     {
       "questionId": "<đúng questionId>",
       "suggestedScore": 2.25,
-      "note": "Nhận xét ngắn gọn điểm mạnh & chỗ trừ điểm cho câu này"
+      "transcribedLatex": "Các bước giải đọc được từ ảnh viết tay (để rỗng nếu không có ảnh)",
+      "mistakeHighlight": "Chỉ rõ dòng biến đổi sai cụ thể (hoặc 'Không phát hiện lỗi sai biến đổi')",
+      "note": "Nhận xét ngắn gọn điểm từng ý & chỗ trừ điểm"
     }
   ],
   "overallComment": "Nhận xét tổng quát (2-4 câu) bằng tiếng Việt ấm áp, mang tính xây dựng để giáo viên gửi cho học sinh."
-}
-Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương ứng của từng câu, làm tròn đến 0.25 hoặc 2 chữ số thập phân. Nếu bài không có câu tự luận, essaySuggestions là mảng rỗng [].`;
+}`;
+
+    parts.push({ text: prompt });
+
+    essayItems.forEach((e, i) => {
+      const parsedAns = parseEssayAnswerPayload(e.studentAnswer);
+      if (parsedAns.imageDataUrl) {
+        const inline = dataUrlToInlineData(parsedAns.imageDataUrl);
+        if (inline) {
+          parts.push({ text: `[Ảnh bài giải viết tay của học sinh cho Câu tự luận #${i + 1} (questionId: ${e.questionId})]` });
+          parts.push({ inline_data: inline });
+        }
+      }
+    });
 
     const apiRes = await callGeminiApiWithFallback({
       config,
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts }],
       responseMimeType: 'application/json',
       temperature: 0.25,
     });
 
     let parsed: {
-      essaySuggestions?: Array<{ questionId?: string; suggestedScore?: number; note?: string }>;
+      essaySuggestions?: Array<{
+        questionId?: string;
+        suggestedScore?: number;
+        note?: string;
+        transcribedLatex?: string;
+        mistakeHighlight?: string;
+      }>;
       overallComment?: string;
     };
     try {
@@ -978,6 +1019,14 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
         questionId: item.questionId,
         suggestedScore: clamped,
         note: typeof match?.note === 'string' ? match.note.trim() : '',
+        transcribedLatex:
+          typeof match?.transcribedLatex === 'string' && match.transcribedLatex.trim()
+            ? match.transcribedLatex.trim()
+            : undefined,
+        mistakeHighlight:
+          typeof match?.mistakeHighlight === 'string' && match.mistakeHighlight.trim()
+            ? match.mistakeHighlight.trim()
+            : undefined,
       };
     });
 
@@ -995,8 +1044,8 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
   },
 
   /**
-   * Tự động chấm Tự luận từng bước bằng Gemini AI ngay khi học sinh nộp bài:
-   * Đánh giá 4 tiêu chí chuẩn Vật lí: Công thức đúng, Thay số/Đổi đơn vị, Kết quả tính toán, Đơn vị SI & trình bày.
+   * Tự động chấm Tự luận từng bước bằng Gemini AI / Gemini Vision ngay khi học sinh nộp bài:
+   * Đọc cả bài gõ LaTeX lẫn ảnh chụp vở viết tay, phiên âm LaTeX, đối chiếu biểu điểm và chỉ rõ bước biến đổi sai.
    */
   async autoJudgeEssays(
     config: GeminiConfig,
@@ -1022,13 +1071,15 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
         const qObj = exam.questions.find((q) => q.id === r.questionId) as
           | EssayQuestion
           | undefined;
+        const parsedAns = parseEssayAnswerPayload(r.userAnswer);
         return {
           index: i + 1,
           questionId: r.questionId,
           maxPoints: r.maxPoints,
           prompt: qObj?.prompt || '',
           rubricAndSampleAnswer: [qObj?.sampleAnswer, qObj?.explanation].filter(Boolean).join('\n'),
-          studentAnswer: typeof r.userAnswer === 'string' ? r.userAnswer : '',
+          studentAnswer: parsedAns.text.trim() || (parsedAns.imageDataUrl ? '(Học sinh nộp ảnh chụp bài giải viết tay đính kèm)' : ''),
+          imageDataUrl: parsedAns.imageDataUrl,
         };
       });
 
@@ -1040,15 +1091,22 @@ Lưu ý: suggestedScore BẮT BUỘC nằm trong đoạn [0, maxPoints] tương 
       };
     }
 
-    const prompt = `Bạn là hệ thống Judge AI chấm Tự luận môn Vật lí THPT cực kỳ chính xác và công tâm.
+    const promptPayload = answeredEssays.map(({ imageDataUrl, ...rest }) => ({
+      ...rest,
+      hasHandwrittenPhoto: Boolean(imageDataUrl),
+    }));
+
+    const prompt = `Bạn là hệ thống Judge AI đa phương thức (Gemini Vision) chấm Tự luận môn Vật lí THPT cực kỳ chính xác và công tâm.
 Dữ liệu cần chấm:
 - Học sinh: ${attempt.studentName} (Lớp ${attempt.studentClass})
 - Đề thi: ${attempt.examTitle}
 - Điểm phần tự động (MCQ/Đúng-Sai/TLN): ${attempt.objectiveScore.toFixed(2)} đ
 - Danh sách câu Tự luận đã làm:
-${JSON.stringify(answeredEssays, null, 2)}
+${JSON.stringify(promptPayload, null, 2)}
 
-Hãy chấm từng bước cho MỖI câu tự luận theo đúng thang điểm chuẩn của giáo viên (maxPoints) và trả về DUY NHẤT JSON Object:
+Với câu có ảnh chụp vở viết tay đính kèm bên dưới, hãy đọc chữ viết tay từ ảnh, phiên âm lại từng bước sang LaTeX ($...$) vào "transcribedLatex", đối chiếu biểu điểm và chỉ rõ dòng/bước học sinh biến đổi sai vào "mistakeHighlight".
+
+Trả về DUY NHẤT JSON Object:
 {
   "essayJudgments": [
     {
@@ -1058,18 +1116,31 @@ Hãy chấm từng bước cho MỖI câu tự luận theo đúng thang điểm 
         "formula": "Đạt / Thiếu / Sai — nhận xét ngắn về công thức vật lí",
         "substitution": "Đạt / Thiếu / Sai — nhận xét về đổi đơn vị SI và thay số",
         "result": "Đạt / Sai — nhận xét kết quả cuối cùng",
-        "units": "Đạt / Thiếu — nhận xét đơn vị đo và trình bày"
+        "units": "Đạt / Thiếu — nhận xét đơn vị đo và trình bày",
+        "transcribedLatex": "Phiên âm LaTeX các bước giải từ ảnh viết tay (để rỗng nếu học sinh chỉ gõ chữ)",
+        "mistakeHighlight": "Chỉ rõ dòng biến đổi sai cụ thể (nếu có)"
       },
-      "feedback": "Phân tích ngắn gọn, chỉ rõ bước nào đúng và lỗi sai cụ thể (nếu có) bằng tiếng Việt, công thức đặt trong $...$."
+      "feedback": "Phân tích ngắn gọn từng ý, đề xuất điểm từng ý và chỉ rõ lỗi sai (nếu có) bằng tiếng Việt, công thức đặt trong $...$."
     }
   ],
   "overallComment": "Nhận xét tổng quát (2-3 câu) về bài làm để học sinh rút kinh nghiệm."
 }
 YÊU CẦU: score BẮT BUỘC nằm trong [0, maxPoints] tương ứng của từng câu, làm tròn đến 2 chữ số thập phân.`;
 
+    const parts: GeminiApiPart[] = [{ text: prompt }];
+    answeredEssays.forEach((item) => {
+      if (item.imageDataUrl) {
+        const inline = dataUrlToInlineData(item.imageDataUrl);
+        if (inline) {
+          parts.push({ text: `[Ảnh bài giải viết tay của học sinh cho Câu #${item.index} (questionId: ${item.questionId})]` });
+          parts.push({ inline_data: inline });
+        }
+      }
+    });
+
     const apiRes = await callGeminiApiWithFallback({
       config,
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      contents: [{ role: 'user', parts }],
       responseMimeType: 'application/json',
       temperature: 0.2,
     });
@@ -1105,6 +1176,16 @@ YÊU CẦU: score BẮT BUỘC nằm trong [0, maxPoints] tương ứng của t�
           substitution: match?.criteria?.substitution || 'Đã kiểm tra',
           result: match?.criteria?.result || 'Đã kiểm tra',
           units: match?.criteria?.units || 'Đã kiểm tra',
+          transcribedLatex:
+            typeof match?.criteria?.transcribedLatex === 'string' &&
+            match.criteria.transcribedLatex.trim()
+              ? match.criteria.transcribedLatex.trim()
+              : undefined,
+          mistakeHighlight:
+            typeof match?.criteria?.mistakeHighlight === 'string' &&
+            match.criteria.mistakeHighlight.trim()
+              ? match.criteria.mistakeHighlight.trim()
+              : undefined,
         },
       };
     });
@@ -1115,6 +1196,212 @@ YÊU CẦU: score BẮT BUỘC nằm trong [0, maxPoints] tương ứng của t�
         typeof parsed.overallComment === 'string' && parsed.overallComment.trim()
           ? parsed.overallComment.trim()
           : 'Hệ thống Judge AI đã chấm sơ bộ phần tự luận. Giáo viên sẽ xem xét và chốt điểm chính thức.',
+      modelUsed: apiRes.modelUsed,
+      fallbackFrom: apiRes.fallbackFrom,
+    };
+  },
+
+  /**
+   * Smart Exam Digitizer (Gemini Vision):
+   * Quét nhiều ảnh đề thi hoặc trang PDF đã render sang ảnh -> trích xuất đầy đủ 4 dạng câu hỏi,
+   * chuyển toàn bộ công thức sang LaTeX ($...$), gợi ý chuyên đề/mức độ/đáp án và lời giải.
+   */
+  async digitizeExamImages(
+    config: GeminiConfig,
+    params: {
+      pages: Array<{ label: string; dataUrl: string }>;
+      defaultGrade: Grade;
+    },
+  ): Promise<{ questions: Question[]; modelUsed: string; fallbackFrom?: string }> {
+    const { pages, defaultGrade } = params;
+    if (pages.length === 0) {
+      throw new Error('Vui lòng tải lên ít nhất 1 ảnh hoặc trang PDF đề thi.');
+    }
+
+    const prompt = `Bạn là chuyên gia số hóa đề thi Vật lí THPT (Smart Exam Digitizer) dùng Gemini Vision.
+Hãy đọc toàn bộ ${pages.length} trang ảnh đề thi đính kèm bên dưới và trích xuất CHÍNH XÁC từng câu hỏi sang JSON chuẩn.
+
+YÊU CẦU BẮT BUỘC:
+1. Nhận diện đúng 4 dạng câu hỏi:
+   - "single_choice": Trắc nghiệm 4 phương án A, B, C, D.
+   - "true_false": Câu hỏi Đúng/Sai gồm 4 mệnh đề a, b, c, d.
+   - "short_answer": Trả lời ngắn điền số (trích xuất correctValue là số thực, tolerance mặc định 0.05, unit nếu có).
+   - "essay": Tự luận (maxPoints mặc định 2, sampleAnswer là lời giải gợi ý).
+2. CHUYỂN TOÀN BỘ công thức Toán – Vật lí, phân số, căn thức, ký hiệu Hy Lạp, vectơ sang chuẩn LaTeX đặt trong $...$ (nhớ escape dấu gạch chéo ngược thành \\\\ trong JSON). Tuyệt đối không đặt chữ tiếng Việt có dấu trực tiếp trong math mode (dùng \\text{...}).
+3. Với mỗi câu hỏi, tự động giải nhanh để xác định ĐÁP ÁN ĐÚNG, viết lời giải ngắn gọn ("explanation"), phân loại "grade" (10|11|12, mặc định ${defaultGrade}), "topic" (chuyên đề Vật lí tiếng Việt), "cognitiveLevel" ("nhan-biet"|"thong-hieu"|"van-dung"|"van-dung-cao") và "tags" (mảng từ khóa ngắn).
+4. Trả về DUY NHẤT JSON Object có cấu trúc:
+{
+  "questions": [
+    {
+      "type": "single_choice",
+      "grade": ${defaultGrade},
+      "topic": "Vật lí nhiệt",
+      "cognitiveLevel": "thong-hieu",
+      "tags": ["nhiệt dung riêng", "trắc nghiệm"],
+      "prompt": "Nội dung câu hỏi với $...$",
+      "options": ["Phương án A", "Phương án B", "Phương án C", "Phương án D"],
+      "correctIndex": 0,
+      "explanation": "Lời giải chi tiết..."
+    }
+  ]
+}`;
+
+    const parts: GeminiApiPart[] = [{ text: prompt }];
+    pages.forEach((p, idx) => {
+      const inline = dataUrlToInlineData(p.dataUrl);
+      if (inline) {
+        parts.push({ text: `[Trang ${idx + 1}: ${p.label}]` });
+        parts.push({ inline_data: inline });
+      }
+    });
+
+    const apiRes = await callGeminiApiWithFallback({
+      config,
+      contents: [{ role: 'user', parts }],
+      responseMimeType: 'application/json',
+      temperature: 0.2,
+    });
+
+    let parsed: { questions?: unknown[] } | unknown[];
+    try {
+      parsed = JSON.parse(extractJsonString(apiRes.text));
+    } catch {
+      throw new Error('Gemini Vision trả về JSON chưa hợp lệ. Hãy thử quét ít trang hơn hoặc ảnh rõ nét hơn.');
+    }
+
+    const list = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.questions)
+        ? parsed.questions
+        : [];
+
+    const sanitized: Question[] = [];
+    const stamp = Date.now();
+
+    list.forEach((rawItem, idx) => {
+      if (!rawItem || typeof rawItem !== 'object') return;
+      const item = rawItem as Record<string, unknown>;
+      const promptText = typeof item.prompt === 'string' ? item.prompt.trim() : '';
+      if (!promptText) return;
+
+      const explanation =
+        typeof item.explanation === 'string' && item.explanation.trim()
+          ? item.explanation.trim()
+          : 'Chưa có lời giải chi tiết.';
+      const rawGrade = Number(item.grade);
+      const qGrade: Grade =
+        rawGrade === 10 || rawGrade === 11 || rawGrade === 12 ? rawGrade : defaultGrade;
+      const qTopic = normalizePhysicsTopic(
+        typeof item.topic === 'string' ? item.topic : undefined,
+        qGrade,
+        promptText,
+      );
+      const qLevel: CognitiveLevel =
+        parseCognitiveLevelText(typeof item.cognitiveLevel === 'string' ? item.cognitiveLevel : '') ??
+        'thong-hieu';
+      const qTags = Array.isArray(item.tags)
+        ? item.tags.map((t) => String(t).trim()).filter(Boolean)
+        : undefined;
+      const id = `vision_${stamp}_${idx}_${Math.random().toString(36).slice(2, 5)}`;
+
+      if (item.type === 'single_choice' && Array.isArray(item.options) && item.options.length >= 4) {
+        const opts = item.options.slice(0, 4).map((o) => String(o)) as [
+          string,
+          string,
+          string,
+          string,
+        ];
+        const ci =
+          typeof item.correctIndex === 'number' && item.correctIndex >= 0 && item.correctIndex <= 3
+            ? Math.floor(item.correctIndex)
+            : 0;
+        sanitized.push({
+          id,
+          type: 'single_choice',
+          prompt: promptText,
+          options: opts,
+          correctIndex: ci,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+          tags: qTags,
+        });
+      } else if (
+        item.type === 'true_false' &&
+        Array.isArray(item.statements) &&
+        item.statements.length >= 4
+      ) {
+        const ids: Array<'a' | 'b' | 'c' | 'd'> = ['a', 'b', 'c', 'd'];
+        const rawStatements = item.statements;
+        const statements = ids.map((sid, i) => {
+          const st = rawStatements[i] as Record<string, unknown>;
+          return {
+            id: sid,
+            text: typeof st?.text === 'string' ? st.text.trim() : `Mệnh đề ${sid}`,
+            isTrue: Boolean(st?.isTrue),
+          };
+        }) as [
+          TrueFalseStatement,
+          TrueFalseStatement,
+          TrueFalseStatement,
+          TrueFalseStatement,
+        ];
+        sanitized.push({
+          id,
+          type: 'true_false',
+          prompt: promptText,
+          statements,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+          tags: qTags,
+        });
+      } else if (item.type === 'short_answer' && typeof item.correctValue === 'number') {
+        sanitized.push({
+          id,
+          type: 'short_answer',
+          prompt: promptText,
+          correctValue: item.correctValue,
+          tolerance:
+            typeof item.tolerance === 'number' && item.tolerance >= 0 ? item.tolerance : 0.05,
+          unit:
+            typeof item.unit === 'string' && item.unit.trim() ? item.unit.trim() : undefined,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+          tags: qTags,
+        });
+      } else if (item.type === 'essay') {
+        const maxPts =
+          typeof item.maxPoints === 'number' && item.maxPoints > 0 ? item.maxPoints : 2;
+        const sample =
+          typeof item.sampleAnswer === 'string' && item.sampleAnswer.trim()
+            ? item.sampleAnswer.trim()
+            : explanation;
+        sanitized.push({
+          id,
+          type: 'essay',
+          prompt: promptText,
+          maxPoints: maxPts,
+          sampleAnswer: sample,
+          explanation,
+          grade: qGrade,
+          topic: qTopic,
+          cognitiveLevel: qLevel,
+          tags: qTags,
+        });
+      }
+    });
+
+    if (sanitized.length === 0) {
+      throw new Error('Gemini Vision chưa trích xuất được câu hỏi hợp lệ nào từ ảnh. Hãy thử ảnh rõ nét hơn.');
+    }
+
+    return {
+      questions: sanitized,
       modelUsed: apiRes.modelUsed,
       fallbackFrom: apiRes.fallbackFrom,
     };

@@ -25,17 +25,121 @@ function makeId(prefix: string, idx: number): string {
 }
 
 /**
- * Smart Parser hỗ trợ đồng thời 4 dạng câu hỏi từ văn bản dán vào:
- * 1) Trắc nghiệm 4 lựa chọn (A., B., *C., D.)
+ * Tách phần bảng ĐÁP ÁN ở cuối file đề Word/TXT (nếu có) thành map { số câu -> 'A'|'B'|'C'|'D' }
+ * Hỗ trợ cả bảng Word dạng `1 | 2 | 3` + `A | B | C` lẫn danh sách `1.A 2.B 3-C` / `Câu 1: A`.
+ */
+function extractTrailingAnswerKey(lines: string[]): {
+  contentLines: string[];
+  mcAnswerKey: Map<number, number>;
+} {
+  const mcAnswerKey = new Map<number, number>();
+  const letters = ['A', 'B', 'C', 'D'];
+
+  let keyStartIdx = -1;
+  for (let i = Math.floor(lines.length * 0.25); i < lines.length; i++) {
+    if (
+      /^\s*(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN(?:\s+TRẮC\s+NGHIỆM|\s+THAM\s+KHẢO|\s+CHI\s+TIẾT)?|KEY)\s*[:.\-–]?\s*$/i.test(
+        lines[i],
+      )
+    ) {
+      keyStartIdx = i;
+      break;
+    }
+  }
+
+  if (keyStartIdx < 0) {
+    return { contentLines: lines, mcAnswerKey };
+  }
+
+  const keyLines = lines.slice(keyStartIdx + 1);
+  const contentLines = lines.slice(0, keyStartIdx);
+
+  // 1) Parse table-paired rows: row of numbers followed by row of A/B/C/D
+  let pendingNumbers: number[] = [];
+  for (const rawLine of keyLines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    // Inline pairs like "1.A 2.B 3-C" or "Câu 1: A"
+    const inlinePairs = Array.from(
+      line.matchAll(/(?:Câu\s*)?(\d{1,3})\s*[:.\-–)]\s*([A-D])\b/gi),
+    );
+    if (inlinePairs.length > 0) {
+      for (const m of inlinePairs) {
+        const qNum = Number(m[1]);
+        const idx = letters.indexOf(m[2].toUpperCase());
+        if (qNum > 0 && idx >= 0) mcAnswerKey.set(qNum, idx);
+      }
+      pendingNumbers = [];
+      continue;
+    }
+
+    // Pipe/tab/space separated table rows
+    const cells = line
+      .split(/[|\t]+/)
+      .map((c) => c.trim())
+      .filter((c) => c && !/^(?:Câu|Đáp án|STT)$/i.test(c));
+    if (cells.length >= 2) {
+      const nums = cells.map((c) => (/^\d{1,3}$/.test(c) ? Number(c) : NaN));
+      const lets = cells.map((c) => (/^[A-D]$/i.test(c) ? letters.indexOf(c.toUpperCase()) : -1));
+      if (nums.every((n) => Number.isFinite(n))) {
+        pendingNumbers = nums;
+        continue;
+      }
+      if (lets.every((l) => l >= 0) && pendingNumbers.length === lets.length) {
+        pendingNumbers.forEach((qNum, idx) => {
+          mcAnswerKey.set(qNum, lets[idx]);
+        });
+        pendingNumbers = [];
+        continue;
+      }
+    }
+  }
+
+  return { contentLines, mcAnswerKey };
+}
+
+function splitInlineMcOptions(line: string): string[] {
+  // Tách dòng dạng "A. 10 m/s    B. 20 m/s    C. 30 m/s    D. 40 m/s" thành các dòng riêng
+  if (!/^\s*\*?\s*A\s*[.)]\s+/.test(line)) return [line];
+  if (!/\s+\*?\s*B\s*[.)]\s+/.test(line)) return [line];
+  return line
+    .replace(/\s+(?=\*?\s*[B-D]\s*[.)]\s+)/g, '\n')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function resolveEmbeddedImages(
+  text: string,
+  imageRegistry?: Record<string, string>,
+): { cleanText: string; images: string[] } {
+  if (!imageRegistry) return { cleanText: text, images: [] };
+  const found: string[] = [];
+  const cleanText = text
+    .replace(/\[\[IMG_\d+\]\]/g, (tok) => {
+      const url = imageRegistry[tok];
+      if (url && !found.includes(url)) found.push(url);
+      return '';
+    })
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+  return { cleanText, images: found };
+}
+
+/**
+ * Smart Parser hỗ trợ đồng thời 4 dạng câu hỏi từ văn bản dán vào hoặc file Word (.docx):
+ * 1) Trắc nghiệm 4 lựa chọn (A., B., *C., D.) — tự gắn đáp án từ bảng ĐÁP ÁN cuối file
  * 2) Trắc nghiệm Đúng/Sai 4 ý (*a), b), *c), d))
  * 3) Trả lời ngắn (Đáp án: 75 ± 0,1 | °C)
- * 4) Tự luận: Thêm `[Tự luận]` hoặc dòng `Tự luận: 2 điểm` (kèm `Lời giải:` / `Gợi ý chấm:`)
+ * 4) Tự luận: `BÀI 1.` / `Bài 1:` hoặc `[Tự luận]` / `Tự luận: 2 điểm`
  */
 export function parseExamText(
   rawText: string,
   defaultGrade?: Grade,
   defaultTopic?: string,
   defaultCognitiveLevel?: CognitiveLevel,
+  imageRegistry?: Record<string, string>,
 ): ParseResult {
   const warnings: string[] = [];
   const normalized = rawText.replace(/\r\n/g, '\n').trim();
@@ -43,30 +147,38 @@ export function parseExamText(
     return { questions: [], warnings: ['Chưa có nội dung văn bản để phân tích.'] };
   }
 
-  const blockStarts: number[] = [];
-  const lines = normalized.split('\n');
-  const headerRegex = /^\s*(?:Câu|Bài)\s+\d+\s*[:.)\-]\s*/i;
+  const rawLines = normalized.split('\n');
+  const { contentLines: lines, mcAnswerKey } = extractTrailingAnswerKey(rawLines);
+
+  const blockStarts: Array<{ lineIdx: number; headerKind: 'cau' | 'bai'; explicitNum: number }> = [];
+  const headerRegex = /^\s*(Câu|Bài)\s+(\d+)\s*[:.)\-]\s*/i;
 
   lines.forEach((line, idx) => {
-    if (headerRegex.test(line)) {
-      blockStarts.push(idx);
+    const m = line.match(headerRegex);
+    if (m) {
+      blockStarts.push({
+        lineIdx: idx,
+        headerKind: m[1].toLowerCase() === 'bài' ? 'bai' : 'cau',
+        explicitNum: Number(m[2]) || blockStarts.length + 1,
+      });
     }
   });
 
   if (blockStarts.length === 0) {
     return {
       questions: [],
-      warnings: ['Không tìm thấy tiêu đề câu hỏi dạng "Câu 1:", "Câu 2:"... Vui lòng xem mẫu định dạng.'],
+      warnings: ['Không tìm thấy tiêu đề câu hỏi dạng "Câu 1:", "Bài 1:"... Vui lòng xem mẫu định dạng.'],
     };
   }
 
   const questions: Question[] = [];
 
   for (let b = 0; b < blockStarts.length; b++) {
-    const startIdx = blockStarts[b];
-    const endIdx = b + 1 < blockStarts.length ? blockStarts[b + 1] : lines.length;
-    const blockLines = lines.slice(startIdx, endIdx);
-    const questionNo = b + 1;
+    const startMeta = blockStarts[b];
+    const startIdx = startMeta.lineIdx;
+    const endIdx = b + 1 < blockStarts.length ? blockStarts[b + 1].lineIdx : lines.length;
+    const blockLines = lines.slice(startIdx, endIdx).flatMap(splitInlineMcOptions);
+    const questionNo = startMeta.explicitNum;
 
     // Extract explanation / sample answer
     const explanationLines: string[] = [];
@@ -196,10 +308,24 @@ export function parseExamText(
       }
     }
 
-    const prompt = promptLines.join('\n').trim();
-    if (!prompt) {
+    const rawPrompt = promptLines.join('\n').trim();
+    const { cleanText: prompt, images: promptImages } = resolveEmbeddedImages(rawPrompt, imageRegistry);
+    const { cleanText: cleanExplanation, images: expImages } = resolveEmbeddedImages(explanation, imageRegistry);
+    const questionImages = Array.from(new Set([...promptImages, ...expImages]));
+
+    if (!prompt && questionImages.length === 0) {
       warnings.push(`Câu ${questionNo}: Thiếu nội dung câu hỏi, đã bỏ qua.`);
       continue;
+    }
+
+    // Tự động trích xuất điểm dạng "(2,0 điểm)" / "(1.5đ)" cho câu "Bài 1."
+    if (startMeta.headerKind === 'bai' && mcMatches.length < 2 && tfMatches.length < 2 && !explicitAnswerLine) {
+      isExplicitEssay = true;
+      const ptsMatch = prompt.match(/\(\s*(\d+(?:[.,]\d+)?)\s*(?:đ|điểm)\s*\)/i);
+      if (ptsMatch) {
+        const pts = parseVietnameseNumber(ptsMatch[1]);
+        if (pts !== null && pts > 0) essayPoints = pts;
+      }
     }
 
     // 1. Single Choice
@@ -217,7 +343,11 @@ export function parseExamText(
             isRight = true;
             cleanText = cleanText.replace(/\((?:đúng|đ)\)\s*$/i, '').trim();
           }
-          options[idx] = cleanText;
+          const resolvedOpt = resolveEmbeddedImages(cleanText, imageRegistry);
+          resolvedOpt.images.forEach((img) => {
+            if (!questionImages.includes(img)) questionImages.push(img);
+          });
+          options[idx] = resolvedOpt.cleanText || '(Xem hình đính kèm)';
           if (isRight) correctIndex = idx;
         }
       }
@@ -227,6 +357,11 @@ export function parseExamText(
         if (letterMatch) {
           correctIndex = letters.indexOf(letterMatch[0]);
         }
+      }
+
+      // Tự động tra bảng ĐÁP ÁN ở cuối file nếu câu chưa đánh dấu đáp án đúng
+      if (correctIndex === -1 && mcAnswerKey.has(questionNo)) {
+        correctIndex = mcAnswerKey.get(questionNo)!;
       }
 
       if (options.some((opt) => !opt)) {
@@ -244,10 +379,11 @@ export function parseExamText(
       const q: SingleChoiceQuestion = {
         id: makeId('mc', questionNo),
         type: 'single_choice',
-        prompt,
+        prompt: prompt || '(Xem hình ảnh đề bài đính kèm)',
+        ...(questionImages.length > 0 ? { images: questionImages } : {}),
         options,
         correctIndex,
-        explanation,
+        explanation: cleanExplanation || 'Chưa có lời giải chi tiết.',
         grade: defaultGrade,
         topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
         cognitiveLevel: questionLevel ?? 'thong-hieu',
@@ -288,7 +424,11 @@ export function parseExamText(
         } else if (typeof explicitFlags[id] === 'boolean') {
           isTrue = explicitFlags[id] as boolean;
         }
-        return { id, text, isTrue };
+        const resolvedSt = resolveEmbeddedImages(text, imageRegistry);
+        resolvedSt.images.forEach((img) => {
+          if (!questionImages.includes(img)) questionImages.push(img);
+        });
+        return { id, text: resolvedSt.cleanText, isTrue };
       }) as [TrueFalseStatement, TrueFalseStatement, TrueFalseStatement, TrueFalseStatement];
 
       if (tfMatches.length < 4) {
@@ -298,9 +438,10 @@ export function parseExamText(
       const q: TrueFalseQuestion = {
         id: makeId('tf', questionNo),
         type: 'true_false',
-        prompt,
+        prompt: prompt || '(Xem hình ảnh đề bài đính kèm)',
+        ...(questionImages.length > 0 ? { images: questionImages } : {}),
         statements: stmts,
-        explanation,
+        explanation: cleanExplanation || 'Chưa có lời giải chi tiết.',
         grade: defaultGrade,
         topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
         cognitiveLevel: questionLevel ?? 'thong-hieu',
@@ -314,10 +455,11 @@ export function parseExamText(
       const q: EssayQuestion = {
         id: makeId('es', questionNo),
         type: 'essay',
-        prompt,
+        prompt: prompt || '(Xem hình ảnh đề bài đính kèm)',
+        ...(questionImages.length > 0 ? { images: questionImages } : {}),
         maxPoints: essayPoints,
-        sampleAnswer: explanation,
-        explanation,
+        sampleAnswer: cleanExplanation || 'Chưa có lời giải chi tiết.',
+        explanation: cleanExplanation || 'Chưa có lời giải chi tiết.',
         grade: defaultGrade,
         topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
         cognitiveLevel: questionLevel ?? 'van-dung',
@@ -353,12 +495,13 @@ export function parseExamText(
         const q: ShortAnswerQuestion = {
           id: makeId('sa', questionNo),
           type: 'short_answer',
-          prompt,
+          prompt: prompt || '(Xem hình ảnh đề bài đính kèm)',
+          ...(questionImages.length > 0 ? { images: questionImages } : {}),
           correctValue: val,
           tolerance,
           toleranceType,
           unit,
-          explanation,
+          explanation: cleanExplanation || 'Chưa có lời giải chi tiết.',
           grade: defaultGrade,
           topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
           cognitiveLevel: questionLevel ?? 'van-dung',

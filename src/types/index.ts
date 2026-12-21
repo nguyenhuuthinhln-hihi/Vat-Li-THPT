@@ -119,6 +119,7 @@ export interface BaseQuestion {
   id: string;
   type: QuestionType;
   prompt: string;
+  images?: string[]; // Ảnh hình vẽ / công thức OLE nhúng trong câu hỏi (Data URL)
   explanation: string;
   grade?: Grade;
   topic?: string;
@@ -393,6 +394,8 @@ export interface EssayRubricBreakdown {
   substitution: string;
   result: string;
   units: string;
+  transcribedLatex?: string;
+  mistakeHighlight?: string;
 }
 
 export interface QuestionResult {

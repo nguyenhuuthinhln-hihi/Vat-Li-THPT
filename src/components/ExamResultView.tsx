@@ -28,6 +28,7 @@ import type {
 } from '../types';
 import { isResultLockedForStudent } from '../utils/examRandomizer';
 import { formatDuration, getResultVerdict } from '../utils/scoring';
+import { parseEssayAnswerPayload } from '../utils/visionUtils';
 import { MathRenderer } from './MathRenderer';
 import { QuestionTagsBadge } from './QuestionTagsBadge';
 import { VERDICT_META, VerdictBadge } from './VerdictBadge';
@@ -676,65 +677,90 @@ export const ExamResultView: React.FC<ExamResultViewProps> = ({
                     </div>
                   )}
 
-                  {q.type === 'essay' && (
-                    <div className="space-y-2.5">
-                      <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5 text-sm">
-                        <div className="text-[11px] font-bold uppercase text-slate-500 mb-1">
-                          Bài làm bạn đã nộp:
-                        </div>
-                        <div className="whitespace-pre-wrap leading-relaxed">
-                          <MathRenderer
-                            text={
-                              typeof res.userAnswer === 'string' && res.userAnswer.trim()
-                                ? res.userAnswer
-                                : '(Bỏ trống)'
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      {res.aiFeedback && (
-                        <div className="rounded-xl bg-violet-50/70 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/30 p-3.5 space-y-2 text-xs">
-                          <div className="font-extrabold text-violet-800 dark:text-violet-300 flex items-center justify-between gap-2">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Sparkles className="w-3.5 h-3.5" />
-                              Đánh giá từng bước từ Gemini AI Judge
-                            </span>
-                            {typeof res.aiScore === 'number' && (
-                              <span className="font-mono">
-                                AI đề xuất: {res.aiScore.toFixed(2)}/{res.maxPoints.toFixed(2)} đ
-                              </span>
+                  {q.type === 'essay' &&
+                    (() => {
+                      const parsedEssay = parseEssayAnswerPayload(res.userAnswer);
+                      return (
+                        <div className="space-y-2.5">
+                          <div className="rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3.5 text-sm space-y-2">
+                            <div className="text-[11px] font-bold uppercase text-slate-500">
+                              Bài làm bạn đã nộp:
+                            </div>
+                            {parsedEssay.text.trim() ? (
+                              <div className="whitespace-pre-wrap leading-relaxed">
+                                <MathRenderer text={parsedEssay.text} />
+                              </div>
+                            ) : !parsedEssay.imageDataUrl ? (
+                              <div className="text-slate-400 italic">(Bỏ trống)</div>
+                            ) : null}
+                            {parsedEssay.imageDataUrl && (
+                              <img
+                                src={parsedEssay.imageDataUrl}
+                                alt="Ảnh bài làm viết tay"
+                                className="max-h-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white object-contain"
+                              />
                             )}
                           </div>
-                          {res.aiCriteria && (
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
-                                <strong>Công thức:</strong> {res.aiCriteria.formula}
+
+                          {res.aiFeedback && (
+                            <div className="rounded-xl bg-violet-50/70 dark:bg-violet-500/10 border border-violet-200 dark:border-violet-500/30 p-3.5 space-y-2 text-xs">
+                              <div className="font-extrabold text-violet-800 dark:text-violet-300 flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <Sparkles className="w-3.5 h-3.5" />
+                                  Đánh giá từng bước từ Gemini AI / Vision Judge
+                                </span>
+                                {typeof res.aiScore === 'number' && (
+                                  <span className="font-mono">
+                                    AI đề xuất: {res.aiScore.toFixed(2)}/{res.maxPoints.toFixed(2)} đ
+                                  </span>
+                                )}
                               </div>
-                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
-                                <strong>Thay số / Đổi đơn vị:</strong> {res.aiCriteria.substitution}
-                              </div>
-                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
-                                <strong>Kết quả:</strong> {res.aiCriteria.result}
-                              </div>
-                              <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
-                                <strong>Đơn vị &amp; Trình bày:</strong> {res.aiCriteria.units}
+                              {res.aiCriteria?.transcribedLatex && (
+                                <div className="p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/80 border border-violet-200/70 dark:border-violet-500/20 space-y-1">
+                                  <div className="font-bold text-indigo-700 dark:text-indigo-300">
+                                    Phiên âm chữ viết tay sang LaTeX:
+                                  </div>
+                                  <div className="whitespace-pre-wrap leading-relaxed">
+                                    <MathRenderer text={res.aiCriteria.transcribedLatex} />
+                                  </div>
+                                </div>
+                              )}
+                              {res.aiCriteria?.mistakeHighlight && (
+                                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200">
+                                  <strong>Bước biến đổi sai / cần chú ý: </strong>
+                                  <MathRenderer text={res.aiCriteria.mistakeHighlight} />
+                                </div>
+                              )}
+                              {res.aiCriteria && (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                    <strong>Công thức:</strong> {res.aiCriteria.formula}
+                                  </div>
+                                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                    <strong>Thay số / Đổi đơn vị:</strong> {res.aiCriteria.substitution}
+                                  </div>
+                                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                    <strong>Kết quả:</strong> {res.aiCriteria.result}
+                                  </div>
+                                  <div className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/70">
+                                    <strong>Đơn vị &amp; Trình bày:</strong> {res.aiCriteria.units}
+                                  </div>
+                                </div>
+                              )}
+                              <div className="text-slate-800 dark:text-slate-200 leading-relaxed pt-1">
+                                <MathRenderer text={res.aiFeedback} />
                               </div>
                             </div>
                           )}
-                          <div className="text-slate-800 dark:text-slate-200 leading-relaxed pt-1">
-                            <MathRenderer text={res.aiFeedback} />
-                          </div>
-                        </div>
-                      )}
 
-                      {res.teacherNote && (
-                        <div className="rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-3 text-xs text-amber-900 dark:text-amber-200">
-                          <strong>Nhận xét riêng của Giáo viên:</strong> {res.teacherNote}
+                          {res.teacherNote && (
+                            <div className="rounded-xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 p-3 text-xs text-amber-900 dark:text-amber-200">
+                              <strong>Nhận xét riêng của Giáo viên:</strong> {res.teacherNote}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  )}
+                      );
+                    })()}
 
                   <div className="rounded-xl bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 p-3.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
                     <div className="font-bold text-indigo-700 dark:text-indigo-300 mb-1">

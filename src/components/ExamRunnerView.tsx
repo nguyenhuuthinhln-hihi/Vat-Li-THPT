@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +11,8 @@ import {
   Cloud,
   Eye,
   Flag,
+  ImagePlus,
+  Loader2,
   Maximize2,
   PenLine,
   Save,
@@ -17,6 +20,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Shuffle,
+  Trash2,
   UserCheck,
   XCircle,
 } from 'lucide-react';
@@ -43,6 +47,11 @@ import {
   getQuestionRawWeight,
   isQuestionAnswered,
 } from '../utils/scoring';
+import {
+  compressImageUnder500KB,
+  parseEssayAnswerPayload,
+  serializeEssayAnswerPayload,
+} from '../utils/visionUtils';
 import { MathRenderer } from './MathRenderer';
 import {
   insertPhysicsSnippetIntoText,
@@ -587,10 +596,34 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   // Red warning when under 5 minutes (< 300s)
   const isUnderFiveMinutes = mode === 'exam' && remainingSeconds < 300;
   const essayTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const currentEssayValue =
-    currentQuestion.type === 'essay' && typeof answers[currentQuestion.id] === 'string'
-      ? (answers[currentQuestion.id] as string)
-      : '';
+  const [essayImageBusy, setEssayImageBusy] = useState(false);
+  const [essayImageMeta, setEssayImageMeta] = useState<Record<string, number>>({});
+  const parsedCurrentEssay =
+    currentQuestion.type === 'essay'
+      ? parseEssayAnswerPayload(answers[currentQuestion.id])
+      : { text: '' };
+  const currentEssayValue = parsedCurrentEssay.text;
+  const currentEssayImage = parsedCurrentEssay.imageDataUrl;
+
+  const setEssayAnswerParts = (nextText: string, nextImage?: string) => {
+    setAnswer(currentQuestion.id, serializeEssayAnswerPayload(nextText, nextImage));
+  };
+
+  const handleUploadEssayPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setEssayImageBusy(true);
+    try {
+      const compressed = await compressImageUnder500KB(file, 480 * 1024, 1400);
+      setEssayAnswerParts(currentEssayValue, compressed.dataUrl);
+      setEssayImageMeta((prev) => ({ ...prev, [currentQuestion.id]: compressed.sizeKB }));
+    } catch {
+      // ignore invalid image
+    } finally {
+      setEssayImageBusy(false);
+    }
+  };
 
   const handleInsertEssaySymbol = (item: PhysicsSymbolItem) => {
     const el = essayTextareaRef.current;
@@ -600,7 +633,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       el?.selectionStart,
       el?.selectionEnd,
     );
-    setAnswer(currentQuestion.id, nextValue);
+    setEssayAnswerParts(nextValue, currentEssayImage);
     requestAnimationFrame(() => {
       if (el) {
         el.focus();
@@ -805,9 +838,23 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             </button>
           </div>
 
-          {/* Prompt */}
-          <div className="text-base leading-relaxed font-medium text-slate-900 dark:text-slate-100">
-            <MathRenderer text={currentQuestion.prompt} />
+          {/* Prompt + Embedded Diagrams / MathType Images */}
+          <div className="space-y-3">
+            <div className="text-base leading-relaxed font-medium text-slate-900 dark:text-slate-100">
+              <MathRenderer text={currentQuestion.prompt} />
+            </div>
+            {currentQuestion.images && currentQuestion.images.length > 0 && (
+              <div className="flex flex-wrap gap-3">
+                {currentQuestion.images.map((src, idx) => (
+                  <img
+                    key={idx}
+                    src={src}
+                    alt={`Hình minh họa ${idx + 1}`}
+                    className="max-h-64 max-w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1.5 object-contain shadow-2xs"
+                  />
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Single Choice (with deterministic optionOrder mapping back to original index) */}
@@ -1003,13 +1050,68 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
               <textarea
                 ref={essayTextareaRef}
-                rows={7}
+                rows={6}
                 disabled={isLocked}
                 value={currentEssayValue}
-                onChange={(e) => setAnswer(currentQuestion.id, e.target.value)}
-                placeholder="Trình bày tóm tắt đề bài, đổi đơn vị, công thức áp dụng (dùng $...$ hoặc $$...$$) và kết quả cuối cùng..."
+                onChange={(e) => setEssayAnswerParts(e.target.value, currentEssayImage)}
+                placeholder="Trình bày tóm tắt đề bài, đổi đơn vị, công thức áp dụng (dùng $...$ hoặc $$...$$) và kết quả cuối cùng, hoặc chụp ảnh vở viết tay bên dưới..."
                 className="w-full p-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-sm leading-relaxed select-text focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 disabled:opacity-50"
               />
+
+              {/* Handwritten Notebook Photo Upload / Capture (< 500 KB) */}
+              <div className="rounded-xl border border-dashed border-indigo-300 dark:border-indigo-500/40 bg-indigo-50/30 dark:bg-indigo-950/20 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200 flex items-center gap-1.5">
+                    <Camera className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                    Nộp bài viết tay bằng Ảnh chụp vở (tự nén nhẹ &lt; 500 KB · AI Vision chấm từng bước)
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer">
+                      {essayImageBusy ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="w-3.5 h-3.5" />
+                      )}
+                      {currentEssayImage ? 'Đổi ảnh vở viết tay' : 'Chụp / Tải ảnh vở'}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        disabled={isLocked || essayImageBusy}
+                        onChange={(e) => void handleUploadEssayPhoto(e)}
+                        className="hidden"
+                      />
+                    </label>
+                    {currentEssayImage && (
+                      <button
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => setEssayAnswerParts(currentEssayValue, undefined)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 text-xs font-bold hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Xóa ảnh
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {currentEssayImage && (
+                  <div className="space-y-1.5">
+                    <img
+                      src={currentEssayImage}
+                      alt="Ảnh bài giải viết tay của học sinh"
+                      className="max-h-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white object-contain"
+                    />
+                    <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                      ✓ Đã đính kèm ảnh bài làm viết tay
+                      {essayImageMeta[currentQuestion.id]
+                        ? ` (${essayImageMeta[currentQuestion.id]} KB)`
+                        : ' (đã nén < 500 KB)'}
+                    </div>
+                  </div>
+                )}
+              </div>
 
               {currentEssayValue.includes('$') && (
                 <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 text-sm">
