@@ -40,7 +40,10 @@ import type {
 } from '../types';
 import { firebaseSyncService } from '../services/firebaseSync';
 import { examDraftStorage, makeDraftKey, sanitizeExamDraft } from '../services/storage';
-import { buildRandomizedExamQuestions } from '../utils/examRandomizer';
+import {
+  buildRandomizedExamQuestions,
+  type RandomizedQuestionEntry,
+} from '../utils/examRandomizer';
 import {
   evaluateQuestion,
   formatDuration,
@@ -85,38 +88,40 @@ const QUESTION_TYPE_LABELS: Record<Question['type'], string> = {
   essay: 'Phần IV · Tự luận (Giáo viên chấm)',
 };
 
-export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
+interface ActiveExamSessionProps extends ExamRunnerViewProps {
+  isStrictExam: boolean;
+  maxViolations: number;
+  safeStudentId: string;
+  safeStudentSeed: string;
+  safeDurationMinutes: number;
+  draftKey: string;
+  safeInitialDraft: ExamDraft | null;
+  randomizedEntries: RandomizedQuestionEntry[];
+  initialGraceUntil: number;
+}
+
+/**
+ * Component chính của Phòng thi đang hoạt động — chỉ mount khi thí sinh đã vượt qua màn hình chờ
+ * Toàn màn hình (hoặc ngay lập tức nếu là chế độ Luyện tập / Thi không nghiêm ngặt).
+ * 100% React Hooks được khai báo cố định trên cùng thân component, trước mọi câu lệnh return.
+ */
+const ActiveExamSession: React.FC<ActiveExamSessionProps> = ({
   exam,
   mode,
   currentUser,
   security,
-  initialDraft,
   onFinish,
   onCancel,
+  isStrictExam,
+  maxViolations,
+  safeStudentId,
+  safeStudentSeed,
+  safeDurationMinutes,
+  draftKey,
+  safeInitialDraft,
+  randomizedEntries,
+  initialGraceUntil,
 }) => {
-  const isStrictExam = mode === 'exam' && Boolean(security?.strictMode);
-  const maxViolations = Math.max(1, security?.maxViolations || 3);
-  const safeStudentId = currentUser?.id || currentUser?.username || 'guest';
-  const safeStudentSeed = currentUser?.username || currentUser?.id || 'guest';
-  const safeDurationMinutes =
-    Number.isFinite(exam?.durationMinutes) && exam.durationMinutes > 0
-      ? exam.durationMinutes
-      : 30;
-  const draftKey = makeDraftKey(safeStudentId, exam?.id || 'exam');
-  const safeInitialDraft = useMemo(() => sanitizeExamDraft(initialDraft), [initialDraft]);
-
-  // Deterministic seeded randomization per student username + examId
-  const randomizedEntries = useMemo(
-    () =>
-      buildRandomizedExamQuestions({
-        exam,
-        studentSeed: safeStudentSeed,
-        shuffleQuestions: mode === 'exam' && Boolean(security?.shuffleQuestions),
-        shuffleOptions: mode === 'exam' && Boolean(security?.shuffleOptions),
-      }),
-    [exam, safeStudentSeed, mode, security?.shuffleQuestions, security?.shuffleOptions],
-  );
-
   // Wall-clock deadline restored from draft (NEVER resets on F5!)
   const startedAtRef = useRef<string>(
     safeInitialDraft?.startedAt || new Date().toISOString(),
@@ -157,14 +162,14 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   });
   const [cloudDraftSynced, setCloudDraftSynced] = useState<boolean>(false);
 
-  // Essay editor hooks (MUST live above all early returns to satisfy Rules of Hooks!)
+  // Essay editor hooks (luôn nằm trên cùng thân ActiveExamSession)
   const essayTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [essayImageBusy, setEssayImageBusy] = useState(false);
   const [essayImageMeta, setEssayImageMeta] = useState<Record<string, number>>({});
 
   // Lifecycle & fullscreen transition grace refs
   const mountedRef = useRef<boolean>(true);
-  const fullscreenGraceUntilRef = useRef<number>(0);
+  const fullscreenGraceUntilRef = useRef<number>(initialGraceUntil);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -173,8 +178,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     };
   }, []);
 
-  // Strict Fullscreen Gate
-  const [proctorStarted, setProctorStarted] = useState<boolean>(() => !isStrictExam);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false,
   );
@@ -377,7 +380,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   // Violation recorder with 1.5s debounce + 2s grace period right after entering Fullscreen
   const recordViolation = useCallback(
     (type: ViolationType, message: string) => {
-      if (finishedRef.current || mode !== 'exam' || !proctorStarted) return;
+      if (finishedRef.current || mode !== 'exam') return;
       const now = Date.now();
       if (
         (type === 'window_blur' || type === 'exit_fullscreen' || type === 'tab_switch') &&
@@ -414,12 +417,12 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
         }, 900);
       }
     },
-    [mode, proctorStarted, maxViolations, isStrictExam, persistDraftNow, executeSubmit],
+    [mode, maxViolations, isStrictExam, persistDraftNow, executeSubmit],
   );
 
-  // Anti-Cheating Event Listeners (active in Exam mode once proctoring started)
+  // Anti-Cheating Event Listeners (active in Exam mode)
   useEffect(() => {
-    if (mode !== 'exam' || !proctorStarted) return;
+    if (mode !== 'exam') return;
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -454,7 +457,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Block Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+U, F12, PrintScreen shortcuts
+      // Block Ctrl+C, Ctrl+V, Ctrl+X, Ctrl+U, Ctrl+P, Ctrl+S shortcuts
       if (
         (e.ctrlKey || e.metaKey) &&
         ['c', 'v', 'x', 'u', 'p', 's'].includes(e.key.toLowerCase())
@@ -483,44 +486,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       document.removeEventListener('paste', handleCopyCutPaste);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [mode, proctorStarted, isStrictExam, recordViolation]);
-
-  const enterFullscreenAndStart = () => {
-    // 2 giây ân hạn ngay khi chuyển sang Toàn màn hình để tránh trình duyệt bắn sự kiện blur/resize giả
-    fullscreenGraceUntilRef.current = Date.now() + 2000;
-    try {
-      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
-      if (
-        mountedRef.current &&
-        rootEl &&
-        !document.fullscreenElement &&
-        typeof rootEl.requestFullscreen === 'function'
-      ) {
-        const maybePromise = rootEl.requestFullscreen();
-        if (maybePromise && typeof maybePromise.then === 'function') {
-          void maybePromise
-            .then(() => {
-              if (mountedRef.current) {
-                fullscreenGraceUntilRef.current = Date.now() + 2000;
-                setIsFullscreen(true);
-              }
-            })
-            .catch(() => {
-              // Some embedded/iOS browsers restrict requestFullscreen — still allow starting with listeners active
-            });
-        }
-      }
-    } catch {
-      // Ignore fullscreen API errors
-    }
-    if (mountedRef.current) {
-      fullscreenGraceUntilRef.current = Date.now() + 2000;
-      setProctorStarted(true);
-    }
-  };
-
-  const currentEntry = randomizedEntries[currentIndex];
-  const currentQuestion = currentEntry?.question;
+  }, [mode, isStrictExam, recordViolation]);
 
   const answeredCount = useMemo(
     () =>
@@ -543,6 +509,36 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       ),
     [exam?.questions],
   );
+
+  const enterFullscreenAndStart = () => {
+    fullscreenGraceUntilRef.current = Date.now() + 2000;
+    try {
+      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+      if (
+        mountedRef.current &&
+        rootEl &&
+        !document.fullscreenElement &&
+        typeof rootEl.requestFullscreen === 'function'
+      ) {
+        const maybePromise = rootEl.requestFullscreen();
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          void maybePromise
+            .then(() => {
+              if (mountedRef.current) {
+                fullscreenGraceUntilRef.current = Date.now() + 2000;
+                setIsFullscreen(true);
+              }
+            })
+            .catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore fullscreen API errors
+    }
+  };
+
+  const currentEntry = randomizedEntries[currentIndex] || randomizedEntries[0];
+  const currentQuestion = currentEntry.question;
 
   const setAnswer = (questionId: string, value: UserAnswer) => {
     if (isLocked) return;
@@ -586,95 +582,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       onCancel();
     }
   };
-
-  if (!currentQuestion || !currentEntry) {
-    return (
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
-        <p className="text-slate-600 dark:text-slate-400">Đề thi chưa có câu hỏi nào.</p>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold cursor-pointer"
-        >
-          Quay lại
-        </button>
-      </div>
-    );
-  }
-
-  // Strict Fullscreen Entry Gate
-  if (isStrictExam && !proctorStarted) {
-    return (
-      <div className="max-w-2xl mx-auto rounded-3xl border border-indigo-200 dark:border-indigo-500/30 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xl space-y-6">
-        <div className="flex items-start gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-rose-600 text-white flex items-center justify-center shrink-0">
-            <ShieldAlert className="w-6 h-6" />
-          </div>
-          <div>
-            <span className="text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
-              Phòng thi Online Judge · Chế độ nghiêm ngặt
-            </span>
-            <h1 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
-              {exam.title}
-            </h1>
-            <p className="mt-1 text-xs sm:text-sm text-slate-500">
-              Thí sinh: <strong>{currentUser?.fullName || safeStudentSeed}</strong> (<code>@{safeStudentSeed}</code>
-              {currentUser?.className ? ` · Lớp ${currentUser.className}` : ''})
-            </p>
-          </div>
-        </div>
-
-        {safeInitialDraft && (
-          <div className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/40 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 font-semibold">
-            Đã khôi phục bài làm dở trước đó ({answeredCount}/{randomizedEntries.length} câu đã trả lời · còn{' '}
-            <span className="font-mono">{formatDuration(remainingSeconds)}</span> · vi phạm hiện tại: {violationCount}/{maxViolations}).
-          </div>
-        )}
-
-        <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
-          <div className="font-bold text-slate-900 dark:text-white">Quy chế phòng thi bắt buộc:</div>
-          <ul className="list-disc list-inside space-y-1.5 leading-relaxed">
-            <li>
-              <strong>Toàn màn hình (Fullscreen):</strong> Hệ thống yêu cầu làm bài ở chế độ Toàn màn hình.
-            </li>
-            <li>
-              <strong>Giám sát chống gian lận:</strong> Không chuyển tab, không rời cửa sổ, không thoát toàn màn hình, không bấm chuột phải hoặc sao chép/dán đề bài.
-            </li>
-            <li>
-              <strong>Tự động thu bài:</strong> Vi phạm đủ <strong>{maxViolations} lần</strong> hoặc hết giờ (<code>00:00</code>) hệ thống sẽ lập tức khóa bài và tự động nộp.
-            </li>
-            <li>
-              <strong>Tự động lưu nháp:</strong> Mọi đáp án được lưu tức thì; nếu rớt mạng hoặc nhấn <code>F5</code>, bài làm và thời gian còn lại được giữ nguyên.
-            </li>
-            {(security.shuffleQuestions || security.shuffleOptions) && (
-              <li>
-                <strong>Đề thi mã hóa riêng:</strong> Thứ tự câu hỏi và các phương án A, B, C, D đã được xáo trộn độc lập theo mã thí sinh <code>@{currentUser.username}</code>.
-              </li>
-            )}
-          </ul>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <button
-            type="button"
-            onClick={handleExitExam}
-            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            Quay lại
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void enterFullscreenAndStart()}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/25 cursor-pointer"
-          >
-            <Maximize2 className="w-4 h-4" />
-            {safeInitialDraft ? 'Vào Toàn màn hình & Tiếp tục thi' : 'Vào Toàn màn hình & Bắt đầu thi'}
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   const isRevealed = mode === 'practice' && Boolean(revealedIds[currentQuestion.id]);
   const liveEval = isRevealed
@@ -1467,5 +1374,187 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       {/* Công cụ làm bài nổi kéo thả (Máy tính, Đồ thị, Bảng nháp, Thứ nguyên) — không kích hoạt cảnh báo chống gian lận */}
       {!isLocked && <InExamWorkspaceTools contextKey={`exam_${exam.id}_${currentQuestion.id}`} />}
     </div>
+  );
+};
+
+/**
+ * Wrapper Phòng thi: quản lý màn hình chờ Toàn màn hình và chỉ mount `ActiveExamSession`
+ * sau khi thí sinh bấm "Vào Toàn màn hình & Bắt đầu thi", loại bỏ triệt để nguy cơ React #310.
+ */
+export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
+  exam,
+  mode,
+  currentUser,
+  security,
+  initialDraft,
+  onFinish,
+  onCancel,
+}) => {
+  const isStrictExam = mode === 'exam' && Boolean(security?.strictMode);
+  const maxViolations = Math.max(1, security?.maxViolations || 3);
+  const safeStudentId = currentUser?.id || currentUser?.username || 'guest';
+  const safeStudentSeed = currentUser?.username || currentUser?.id || 'guest';
+  const safeDurationMinutes =
+    Number.isFinite(exam?.durationMinutes) && exam.durationMinutes > 0
+      ? exam.durationMinutes
+      : 30;
+  const draftKey = makeDraftKey(safeStudentId, exam?.id || 'exam');
+
+  // 100% Hooks của ExamRunnerView đặt ở trên cùng, TRƯỚC mọi câu lệnh return
+  const safeInitialDraft = useMemo(() => sanitizeExamDraft(initialDraft), [initialDraft]);
+
+  const randomizedEntries = useMemo(
+    () =>
+      buildRandomizedExamQuestions({
+        exam,
+        studentSeed: safeStudentSeed,
+        shuffleQuestions: mode === 'exam' && Boolean(security?.shuffleQuestions),
+        shuffleOptions: mode === 'exam' && Boolean(security?.shuffleOptions),
+      }),
+    [exam, safeStudentSeed, mode, security?.shuffleQuestions, security?.shuffleOptions],
+  );
+
+  const [proctorStarted, setProctorStarted] = useState<boolean>(() => !isStrictExam);
+  const [graceUntil, setGraceUntil] = useState<number>(0);
+
+  const draftAnsweredCount = useMemo(() => {
+    if (!safeInitialDraft) return 0;
+    return randomizedEntries.filter((entry) =>
+      isQuestionAnswered(entry.question, safeInitialDraft.answers[entry.question.id]),
+    ).length;
+  }, [randomizedEntries, safeInitialDraft]);
+
+  const draftRemainingSeconds = useMemo(() => {
+    if (!safeInitialDraft?.deadlineAt) return safeDurationMinutes * 60;
+    const deadlineMs = new Date(safeInitialDraft.deadlineAt).getTime();
+    if (!Number.isFinite(deadlineMs)) return safeDurationMinutes * 60;
+    return Math.max(0, Math.floor((deadlineMs - Date.now()) / 1000));
+  }, [safeInitialDraft, safeDurationMinutes]);
+
+  if (randomizedEntries.length === 0) {
+    return (
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center">
+        <p className="text-slate-600 dark:text-slate-400">Đề thi chưa có câu hỏi nào.</p>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 text-white text-sm font-semibold cursor-pointer"
+        >
+          Quay lại
+        </button>
+      </div>
+    );
+  }
+
+  const handleGateStartFullscreen = () => {
+    const grace = Date.now() + 2000;
+    setGraceUntil(grace);
+    try {
+      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+      if (rootEl && !document.fullscreenElement && typeof rootEl.requestFullscreen === 'function') {
+        const maybePromise = rootEl.requestFullscreen();
+        if (maybePromise && typeof maybePromise.catch === 'function') {
+          void maybePromise.catch(() => {});
+        }
+      }
+    } catch {
+      // Some embedded/iOS browsers restrict requestFullscreen — still allow starting with listeners active
+    }
+    setProctorStarted(true);
+  };
+
+  if (isStrictExam && !proctorStarted) {
+    return (
+      <div className="max-w-2xl mx-auto rounded-3xl border border-indigo-200 dark:border-indigo-500/30 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xl space-y-6">
+        <div className="flex items-start gap-3.5">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-indigo-600 to-rose-600 text-white flex items-center justify-center shrink-0">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div>
+            <span className="text-xs font-extrabold uppercase tracking-wider text-rose-600 dark:text-rose-400">
+              Phòng thi Online Judge · Chế độ nghiêm ngặt
+            </span>
+            <h1 className="mt-1 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+              {exam.title}
+            </h1>
+            <p className="mt-1 text-xs sm:text-sm text-slate-500">
+              Thí sinh: <strong>{currentUser?.fullName || safeStudentSeed}</strong> (<code>@{safeStudentSeed}</code>
+              {currentUser?.className ? ` · Lớp ${currentUser.className}` : ''})
+            </p>
+          </div>
+        </div>
+
+        {safeInitialDraft && (
+          <div className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/40 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 font-semibold">
+            Đã khôi phục bài làm dở trước đó ({draftAnsweredCount}/{randomizedEntries.length} câu đã trả lời · còn{' '}
+            <span className="font-mono">{formatDuration(draftRemainingSeconds)}</span> · vi phạm hiện tại:{' '}
+            {safeInitialDraft.violationCount}/{maxViolations}).
+          </div>
+        )}
+
+        <div className="rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 p-4 space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+          <div className="font-bold text-slate-900 dark:text-white">Quy chế phòng thi bắt buộc:</div>
+          <ul className="list-disc list-inside space-y-1.5 leading-relaxed">
+            <li>
+              <strong>Toàn màn hình (Fullscreen):</strong> Hệ thống yêu cầu làm bài ở chế độ Toàn màn hình.
+            </li>
+            <li>
+              <strong>Giám sát chống gian lận:</strong> Không chuyển tab, không rời cửa sổ, không thoát toàn màn hình, không bấm chuột phải hoặc sao chép/dán đề bài.
+            </li>
+            <li>
+              <strong>Tự động thu bài:</strong> Vi phạm đủ <strong>{maxViolations} lần</strong> hoặc hết giờ (<code>00:00</code>) hệ thống sẽ lập tức khóa bài và tự động nộp.
+            </li>
+            <li>
+              <strong>Tự động lưu nháp:</strong> Mọi đáp án được lưu tức thì; nếu rớt mạng hoặc nhấn <code>F5</code>, bài làm và thời gian còn lại được giữ nguyên.
+            </li>
+            {(security?.shuffleQuestions || security?.shuffleOptions) && (
+              <li>
+                <strong>Đề thi mã hóa riêng:</strong> Thứ tự câu hỏi và các phương án A, B, C, D đã được xáo trộn độc lập theo mã thí sinh <code>@{safeStudentSeed}</code>.
+              </li>
+            )}
+          </ul>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            Quay lại
+          </button>
+
+          <button
+            type="button"
+            onClick={handleGateStartFullscreen}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/25 cursor-pointer"
+          >
+            <Maximize2 className="w-4 h-4" />
+            {safeInitialDraft ? 'Vào Toàn màn hình & Tiếp tục thi' : 'Vào Toàn màn hình & Bắt đầu thi'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <ActiveExamSession
+      exam={exam}
+      mode={mode}
+      currentUser={currentUser}
+      security={security}
+      initialDraft={safeInitialDraft}
+      onFinish={onFinish}
+      onCancel={onCancel}
+      isStrictExam={isStrictExam}
+      maxViolations={maxViolations}
+      safeStudentId={safeStudentId}
+      safeStudentSeed={safeStudentSeed}
+      safeDurationMinutes={safeDurationMinutes}
+      draftKey={draftKey}
+      safeInitialDraft={safeInitialDraft}
+      randomizedEntries={randomizedEntries}
+      initialGraceUntil={graceUntil}
+    />
   );
 };
