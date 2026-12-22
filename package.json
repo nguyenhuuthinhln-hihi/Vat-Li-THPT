@@ -10,6 +10,7 @@
     "audit:katex": "node scripts/audit-katex.mjs"
   },
   "dependencies": {
+    "cfb": "^1.2.2",
     "firebase": "^13.5.1",
     "jszip": "^3.10.2",
     "katex": "^0.16.21",

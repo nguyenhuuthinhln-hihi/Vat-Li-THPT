@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
 import type { CognitiveLevel, Grade, Question } from '../types';
 import { parseExamText } from './examParser';
+import { decodeOleMathTypeBinToLatex } from './mtefDecoder';
+import { renderWmfOrEmfFallback } from './wmfRenderer';
 
 export interface DocxParseResult {
   questions: Question[];
@@ -8,6 +10,8 @@ export interface DocxParseResult {
   extractedText: string;
   imageCount: number;
   ommlCount: number;
+  mathTypeCount: number;
+  wmfFallbackCount: number;
 }
 
 const UNICODE_MATH_MAP: Record<string, string> = {
@@ -91,6 +95,18 @@ function getChildrenByLocalName(el: Element, localName: string): Element[] {
     }
   }
   return res;
+}
+
+function findFirstDescendantByLocalName(el: Element, localName: string): Element | null {
+  for (let i = 0; i < el.childNodes.length; i++) {
+    const child = el.childNodes[i];
+    if (child.nodeType !== 1) continue;
+    const childEl = child as Element;
+    if (getLocalName(childEl) === localName) return childEl;
+    const nested = findFirstDescendantByLocalName(childEl, localName);
+    if (nested) return nested;
+  }
+  return null;
 }
 
 function getAttrVal(el: Element | null, attrLocalName: string): string {
@@ -273,7 +289,6 @@ function mimeFromExt(path: string): string {
 
 async function compressDataUrlIfLarge(dataUrl: string, mime: string): Promise<string> {
   if (!/^image\/(png|jpeg|webp|bmp|gif)$/.test(mime)) return dataUrl;
-  // Keep small equation/formula images lossless so crisp formulas stay sharp
   if (dataUrl.length < 180_000) return dataUrl;
   try {
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -301,11 +316,12 @@ async function compressDataUrlIfLarge(dataUrl: string, mime: string): Promise<st
 }
 
 /**
- * Đọc trực tiếp file Word (.docx) 100% trên trình duyệt bằng JSZip:
- *  - Giải nén word/document.xml, word/_rels/document.xml.rels và word/media/*
+ * Đọc trực tiếp file Word (.docx) 100% trên trình duyệt bằng JSZip + CFB:
+ *  - Giải nén word/document.xml, word/_rels/document.xml.rels, word/embeddings/oleObject*.bin và word/media/*
+ *  - Giải mã công thức MathType OLE (<w:object> / Equation.DSMT4 / Equation.3) từ luồng Equation Native (MTEF v3/v5) → $ ... $
+ *  - Dự phòng chuyển ảnh WMF/EMF sang SVG Data URL hiển thị inline (không còn đáp án trống chỉ có dấu chấm!)
  *  - Chuyển công thức Word Equation OMML (<m:oMath>) sang $ ... $
- *  - Giữ toàn bộ hình ảnh nhúng & ảnh công thức MathType/OLE thành Data URL gắn đúng vị trí câu hỏi
- *  - Tự động đọc bảng ĐÁP ÁN cuối file và gắn đáp án đúng
+ *  - Giữ toàn bộ hình ảnh nhúng & tự động đọc bảng ĐÁP ÁN trắc nghiệm + tự luận ở cuối file
  */
 export async function parseDocxExamFile(
   file: File,
@@ -325,10 +341,12 @@ export async function parseDocxExamFile(
       extractedText: '',
       imageCount: 0,
       ommlCount: 0,
+      mathTypeCount: 0,
+      wmfFallbackCount: 0,
     };
   }
 
-  // 1. Parse relationships (rId -> media target path)
+  // 1. Parse relationships (rId -> target path inside zip)
   const relMap = new Map<string, string>();
   const relsFile = zip.file('word/_rels/document.xml.rels');
   if (relsFile) {
@@ -349,23 +367,56 @@ export async function parseDocxExamFile(
     }
   }
 
-  // 2. Load & encode all media images referenced in word/media/*
+  // 2. Decode MathType OLE binary objects (word/embeddings/oleObject*.bin) via CFB + MTEF v3/v5
+  const oleLatexByRelId = new Map<string, string>();
+  for (const [rId, targetPath] of relMap.entries()) {
+    if (!targetPath.includes('embeddings/') && !targetPath.toLowerCase().endsWith('.bin')) continue;
+    const oleFile = zip.file(targetPath);
+    if (!oleFile) continue;
+    try {
+      const binBytes = await oleFile.async('uint8array');
+      const decoded = decodeOleMathTypeBinToLatex(binBytes);
+      if (decoded.ok && decoded.latex) {
+        oleLatexByRelId.set(rId, decoded.latex);
+      }
+    } catch {
+      // Fall back to WMF/EMF image preview below
+    }
+  }
+
+  // 3. Load media images + convert WMF/EMF fallback previews to inline SVG (plus extract embedded AppsMFC MTEF if present)
   const rIdToToken = new Map<string, string>();
+  const rIdToEqToken = new Map<string, string>();
+  const wmfMtefLatexByRelId = new Map<string, string>();
   const imageRegistry: Record<string, string> = {};
   let imgCounter = 0;
-  let unsupportedOleCount = 0;
+  let eqImgCounter = 0;
 
   for (const [rId, targetPath] of relMap.entries()) {
     if (!targetPath.includes('media/')) continue;
     const mediaFile = zip.file(targetPath);
     if (!mediaFile) continue;
     const mime = mimeFromExt(targetPath);
-    const base64 = await mediaFile.async('base64');
+
     if (mime === 'image/wmf' || mime === 'image/emf') {
-      unsupportedOleCount += 1;
-      // Still keep a placeholder token? Browser <img> cannot render raw WMF/EMF; notify cleanly
+      try {
+        const rawBytes = await mediaFile.async('uint8array');
+        const fallback = renderWmfOrEmfFallback(rawBytes, mime === 'image/emf');
+        if (fallback.mtefLatex) {
+          wmfMtefLatexByRelId.set(rId, fallback.mtefLatex);
+        }
+        if (fallback.svgDataUrl) {
+          const eqTok = `[[EQIMG_${eqImgCounter++}]]`;
+          rIdToEqToken.set(rId, eqTok);
+          imageRegistry[eqTok] = fallback.svgDataUrl;
+        }
+      } catch {
+        // Ignore broken metafile
+      }
       continue;
     }
+
+    const base64 = await mediaFile.async('base64');
     const rawDataUrl = `data:${mime};base64,${base64}`;
     const compressedUrl = await compressDataUrlIfLarge(rawDataUrl, mime);
     const token = `[[IMG_${imgCounter++}]]`;
@@ -373,18 +424,14 @@ export async function parseDocxExamFile(
     imageRegistry[token] = compressedUrl;
   }
 
-  if (unsupportedOleCount > 0) {
-    warnings.push(
-      `Phát hiện ${unsupportedOleCount} ảnh công thức dạng WMF/EMF cũ (MathType OLE): trình duyệt không hỗ trợ giải mã trực tiếp WMF/EMF — hãy dùng Word lưu lại sang PDF rồi quét bằng tab "Quét từ Ảnh / PDF" hoặc chuyển sang OMML để hiển thị sắc nét nhất.`,
-    );
-  }
-
-  // 3. Walk word/document.xml body preserving paragraphs, OMML formulas, embedded images, and tables
+  // 4. Walk word/document.xml body preserving paragraphs, OMML, MathType <w:object>, images, and tables
   const docXml = await docXmlFile.async('string');
   const xmlDoc = new DOMParser().parseFromString(docXml, 'application/xml');
   const body = xmlDoc.getElementsByTagNameNS('*', 'body')[0] || xmlDoc.documentElement;
 
   let ommlCount = 0;
+  let mathTypeCount = 0;
+  let wmfFallbackCount = 0;
 
   const extractParagraphText = (pEl: Element): string => {
     let acc = '';
@@ -393,11 +440,66 @@ export async function parseDocxExamFile(
       const el = node as Element;
       const local = getLocalName(el);
 
+      // Word OMML Equation (<m:oMath> / <m:oMathPara>)
       if (local === 'oMath' || local === 'oMathPara') {
         const latex = ommlNodeToLatex(el).trim().replace(/\s+/g, ' ');
         if (latex) {
           ommlCount += 1;
           acc += ` $${latex}$ `;
+        }
+        return;
+      }
+
+      // MathType / Equation Editor OLE Object (<w:object>)
+      if (local === 'object') {
+        const oleNode = findFirstDescendantByLocalName(el, 'OLEObject');
+        const imgDataNode = findFirstDescendantByLocalName(el, 'imagedata');
+        const progId = getAttrVal(oleNode, 'ProgID');
+        const oleRelId = getAttrVal(oleNode, 'id');
+        const imgRelId = getAttrVal(imgDataNode, 'id');
+
+        const isEquationObject =
+          /^Equation\./i.test(progId) ||
+          /MathType/i.test(progId) ||
+          (oleRelId ? oleLatexByRelId.has(oleRelId) : false);
+
+        // Ưu tiên 1: Giải mã trực tiếp luồng Equation Native (MTEF v3/v5) từ word/embeddings/oleObject*.bin
+        const mtefFromOle = oleRelId ? oleLatexByRelId.get(oleRelId) : undefined;
+        if (mtefFromOle) {
+          mathTypeCount += 1;
+          acc += ` $${mtefFromOle}$ `;
+          return;
+        }
+
+        // Ưu tiên 2: Giải mã bản sao MTEF ẩn trong WMF AppsMFC comment (nếu có)
+        const mtefFromWmf = imgRelId ? wmfMtefLatexByRelId.get(imgRelId) : undefined;
+        if (mtefFromWmf) {
+          mathTypeCount += 1;
+          acc += ` $${mtefFromWmf}$ `;
+          return;
+        }
+
+        // Ưu tiên 3 (Dự phòng): Hiển thị ảnh công thức SVG/PNG chuyển đổi từ WMF/EMF ngay inline
+        if (imgRelId) {
+          const eqTok = rIdToEqToken.get(imgRelId);
+          if (eqTok) {
+            wmfFallbackCount += 1;
+            acc += ` ${eqTok} `;
+            return;
+          }
+          const normalTok = rIdToToken.get(imgRelId);
+          if (normalTok) {
+            if (isEquationObject) {
+              // Ảnh công thức PNG/BMP đính kèm trong <w:object>: đặt thành inline formula để không rớt khỏi đáp án
+              const eqTokInline = `[[EQIMG_${eqImgCounter++}]]`;
+              imageRegistry[eqTokInline] = imageRegistry[normalTok];
+              wmfFallbackCount += 1;
+              acc += ` ${eqTokInline} `;
+            } else {
+              acc += ` ${normalTok} `;
+            }
+            return;
+          }
         }
         return;
       }
@@ -415,15 +517,27 @@ export async function parseDocxExamFile(
         return;
       }
 
-      // Word DrawingML image (<a:blip r:embed="rId..."/>) or legacy VML/OLE MathType image (<v:imagedata r:id="rId..."/>)
+      // Word DrawingML image (<a:blip r:embed="rId..."/>) or standalone VML imagedata (<v:imagedata r:id="rId..."/>)
       if (local === 'blip') {
         const rId = getAttrVal(el, 'embed') || getAttrVal(el, 'link');
-        const tok = rId ? rIdToToken.get(rId) : undefined;
+        const tok = rId ? rIdToToken.get(rId) || rIdToEqToken.get(rId) : undefined;
         if (tok) acc += ` ${tok} `;
         return;
       }
       if (local === 'imagedata') {
         const rId = getAttrVal(el, 'id');
+        const mtefFromWmf = rId ? wmfMtefLatexByRelId.get(rId) : undefined;
+        if (mtefFromWmf) {
+          mathTypeCount += 1;
+          acc += ` $${mtefFromWmf}$ `;
+          return;
+        }
+        const eqTok = rId ? rIdToEqToken.get(rId) : undefined;
+        if (eqTok) {
+          wmfFallbackCount += 1;
+          acc += ` ${eqTok} `;
+          return;
+        }
         const tok = rId ? rIdToToken.get(rId) : undefined;
         if (tok) acc += ` ${tok} `;
         return;
@@ -466,6 +580,12 @@ export async function parseDocxExamFile(
     }
   }
 
+  if (wmfFallbackCount > 0) {
+    warnings.push(
+      `Có ${wmfFallbackCount} công thức MathType phức tạp đã được chuyển dự phòng sang ảnh SVG inline. Bạn có thể bấm nút "Chuyển công thức ảnh sang LaTeX bằng AI" bên dưới để đổi hoàn toàn sang LaTeX.`,
+    );
+  }
+
   const extractedText = extractedLines.join('\n');
   const parsed = parseExamText(
     extractedText,
@@ -481,5 +601,7 @@ export async function parseDocxExamFile(
     extractedText,
     imageCount: imgCounter,
     ommlCount,
+    mathTypeCount,
+    wmfFallbackCount,
   };
 }

@@ -25,20 +25,24 @@ function makeId(prefix: string, idx: number): string {
 }
 
 /**
- * Tách phần bảng ĐÁP ÁN ở cuối file đề Word/TXT (nếu có) thành map { số câu -> 'A'|'B'|'C'|'D' }
- * Hỗ trợ cả bảng Word dạng `1 | 2 | 3` + `A | B | C` lẫn danh sách `1.A 2.B 3-C` / `Câu 1: A`.
+ * Tách phần bảng ĐÁP ÁN ở cuối file đề Word/TXT (nếu có) thành:
+ * - mcAnswerKey: map { số câu trắc nghiệm -> 0|1|2|3 }
+ * - essayAnswerKey: map { số bài tự luận -> nội dung hướng dẫn chấm / đáp án mẫu }
+ * Hỗ trợ cả bảng Word dạng `1 | 2 | 3` + `A | B | C`, danh sách `1.A 2.B 3-C`, và bảng Đáp án Tự luận `Bài 1 | ...`.
  */
 function extractTrailingAnswerKey(lines: string[]): {
   contentLines: string[];
   mcAnswerKey: Map<number, number>;
+  essayAnswerKey: Map<number, string>;
 } {
   const mcAnswerKey = new Map<number, number>();
+  const essayAnswerKey = new Map<number, string>();
   const letters = ['A', 'B', 'C', 'D'];
 
   let keyStartIdx = -1;
   for (let i = Math.floor(lines.length * 0.25); i < lines.length; i++) {
     if (
-      /^\s*(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN(?:\s+TRẮC\s+NGHIỆM|\s+THAM\s+KHẢO|\s+CHI\s+TIẾT)?|KEY)\s*[:.\-–]?\s*$/i.test(
+      /^\s*(?:BẢNG\s+ĐÁP\s+ÁN|ĐÁP\s+ÁN(?:\s+VÀ\s+BIỂU\s+ĐIỂM|\s+VÀ\s+HƯỚNG\s+DẪN\s+CHẤM|\s+TRẮC\s+NGHIỆM|\s+THAM\s+KHẢO|\s+CHI\s+TIẾT)?|HƯỚNG\s+DẪN\s+CHẤM|BIỂU\s+ĐIỂM|KEY)\s*[:.\-–]?\s*$/i.test(
         lines[i],
       )
     ) {
@@ -48,17 +52,68 @@ function extractTrailingAnswerKey(lines: string[]): {
   }
 
   if (keyStartIdx < 0) {
-    return { contentLines: lines, mcAnswerKey };
+    return { contentLines: lines, mcAnswerKey, essayAnswerKey };
   }
 
   const keyLines = lines.slice(keyStartIdx + 1);
   const contentLines = lines.slice(0, keyStartIdx);
 
-  // 1) Parse table-paired rows: row of numbers followed by row of A/B/C/D
+  // 1) Parse MC answer table + Essay rubric/answer table
   let pendingNumbers: number[] = [];
+  let inEssayAnswerSection = false;
+  let activeEssayNum: number | null = null;
+  const essayBuffers = new Map<number, string[]>();
+
+  const pushEssayLine = (num: number, text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const arr = essayBuffers.get(num) ?? [];
+    arr.push(clean);
+    essayBuffers.set(num, arr);
+  };
+
   for (const rawLine of keyLines) {
     const line = rawLine.trim();
     if (!line) continue;
+
+    // Detect start of Essay answer section inside ĐÁP ÁN
+    if (/(?:PHẦN\s*(?:II|2|B|IV)|TỰ\s+LUẬN)/i.test(line) && line.length < 90) {
+      inEssayAnswerSection = true;
+      pendingNumbers = [];
+      continue;
+    }
+
+    // Check explicit Essay rubric row: "Bài 1 | Nội dung | Điểm" or "Bài 1: ..."
+    const essayHeaderMatch = line.match(/^\s*(?:Bài|Câu)\s*(\d+)\s*(?:[|:.)\-–]\s*(.*))?$/i);
+    if (
+      essayHeaderMatch &&
+      (inEssayAnswerSection || /^\s*Bài\s+\d+/i.test(line)) &&
+      !/^\s*(?:Câu\s*)?\d+\s*[:.\-–)]\s*[A-D]\s*$/i.test(line)
+    ) {
+      inEssayAnswerSection = true;
+      activeEssayNum = Number(essayHeaderMatch[1]);
+      pendingNumbers = [];
+      const rest = (essayHeaderMatch[2] || '')
+        .split('|')
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .join(' — ');
+      if (rest) pushEssayLine(activeEssayNum, rest);
+      continue;
+    }
+
+    if (inEssayAnswerSection && activeEssayNum !== null) {
+      // Skip pure table header row like "Câu | Nội dung | Điểm"
+      if (/^(?:Bài|Câu|Ý)\s*\|\s*(?:Nội dung|Đáp án|Hướng dẫn)/i.test(line)) continue;
+      // Clean pipe separators into readable rubric lines
+      const cleanedRow = line
+        .split('|')
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .join(' — ');
+      if (cleanedRow) pushEssayLine(activeEssayNum, cleanedRow);
+      continue;
+    }
 
     // Inline pairs like "1.A 2.B 3-C" or "Câu 1: A"
     const inlinePairs = Array.from(
@@ -79,7 +134,7 @@ function extractTrailingAnswerKey(lines: string[]): {
       .split(/[|\t]+/)
       .map((c) => c.trim())
       .filter((c) => c && !/^(?:Câu|Đáp án|STT)$/i.test(c));
-    if (cells.length >= 2) {
+    if (cells.length >= 1) {
       const nums = cells.map((c) => (/^\d{1,3}$/.test(c) ? Number(c) : NaN));
       const lets = cells.map((c) => (/^[A-D]$/i.test(c) ? letters.indexOf(c.toUpperCase()) : -1));
       if (nums.every((n) => Number.isFinite(n))) {
@@ -96,13 +151,28 @@ function extractTrailingAnswerKey(lines: string[]): {
     }
   }
 
-  return { contentLines, mcAnswerKey };
+  for (const [num, buf] of essayBuffers.entries()) {
+    const joined = buf.join('\n').trim();
+    if (joined) essayAnswerKey.set(num, joined);
+  }
+
+  return { contentLines, mcAnswerKey, essayAnswerKey };
 }
 
 function splitInlineMcOptions(line: string): string[] {
-  // Tách dòng dạng "A. 10 m/s    B. 20 m/s    C. 30 m/s    D. 40 m/s" thành các dòng riêng
-  if (!/^\s*\*?\s*A\s*[.)]\s+/.test(line)) return [line];
-  if (!/\s+\*?\s*B\s*[.)]\s+/.test(line)) return [line];
+  // Hỗ trợ cả dòng chuẩn ("A. ... B. ... C. ... D. ...") lẫn dòng bảng Word ("A. ... | B. ...", "C. ... | D. ...")
+  if (!/^\s*\|?\s*\*?\s*[A-D]\s*[.)]\s+/.test(line)) return [line];
+
+  // Nếu dòng có dấu phân cách bảng `|` giữa các phương án
+  if (/\|\s*\*?\s*[A-D]\s*[.)]\s+/.test(line)) {
+    return line
+      .split(/\s*\|\s*(?=\*?\s*[A-D]\s*[.)]\s+)/)
+      .map((s) => s.replace(/^\|\s*|\s*\|$/g, '').trim())
+      .filter(Boolean);
+  }
+
+  // Tách dòng dạng "A. 10 m/s    B. 20 m/s    C. 30 m/s    D. 40 m/s" hoặc "C. ...    D. ..."
+  if (!/\s+\*?\s*[B-D]\s*[.)]\s+/.test(line)) return [line];
   return line
     .replace(/\s+(?=\*?\s*[B-D]\s*[.)]\s+)/g, '\n')
     .split('\n')
@@ -117,6 +187,12 @@ function resolveEmbeddedImages(
   if (!imageRegistry) return { cleanText: text, images: [] };
   const found: string[] = [];
   const cleanText = text
+    // Giữ nguyên ảnh công thức dự phòng inline dạng ![eq](data:image/...) ngay tại chỗ
+    .replace(/\[\[EQIMG_\d+\]\]/g, (tok) => {
+      const url = imageRegistry[tok];
+      return url ? `![eq](${url})` : '';
+    })
+    // Tách hình minh họa lớn ra mảng question.images[]
     .replace(/\[\[IMG_\d+\]\]/g, (tok) => {
       const url = imageRegistry[tok];
       if (url && !found.includes(url)) found.push(url);
@@ -148,7 +224,7 @@ export function parseExamText(
   }
 
   const rawLines = normalized.split('\n');
-  const { contentLines: lines, mcAnswerKey } = extractTrailingAnswerKey(rawLines);
+  const { contentLines: lines, mcAnswerKey, essayAnswerKey } = extractTrailingAnswerKey(rawLines);
 
   const blockStarts: Array<{ lineIdx: number; headerKind: 'cau' | 'bai'; explicitNum: number }> = [];
   const headerRegex = /^\s*(Câu|Bài)\s+(\d+)\s*[:.)\-]\s*/i;
@@ -452,14 +528,26 @@ export function parseExamText(
 
     // 3. Explicit Essay Question
     if (isExplicitEssay) {
+      const keySolutionRaw = essayAnswerKey.get(questionNo) || '';
+      const resolvedKeySol = keySolutionRaw
+        ? resolveEmbeddedImages(keySolutionRaw, imageRegistry)
+        : { cleanText: '', images: [] };
+      resolvedKeySol.images.forEach((img) => {
+        if (!questionImages.includes(img)) questionImages.push(img);
+      });
+      const finalSample =
+        (cleanExplanation && cleanExplanation !== 'Chưa có lời giải chi tiết.'
+          ? cleanExplanation
+          : resolvedKeySol.cleanText) || 'Chưa có lời giải chi tiết.';
+
       const q: EssayQuestion = {
         id: makeId('es', questionNo),
         type: 'essay',
         prompt: prompt || '(Xem hình ảnh đề bài đính kèm)',
         ...(questionImages.length > 0 ? { images: questionImages } : {}),
         maxPoints: essayPoints,
-        sampleAnswer: cleanExplanation || 'Chưa có lời giải chi tiết.',
-        explanation: cleanExplanation || 'Chưa có lời giải chi tiết.',
+        sampleAnswer: finalSample,
+        explanation: finalSample,
         grade: defaultGrade,
         topic: normalizePhysicsTopic(questionTopic, defaultGrade, prompt),
         cognitiveLevel: questionLevel ?? 'van-dung',

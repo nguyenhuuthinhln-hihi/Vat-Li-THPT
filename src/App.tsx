@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { AiSettingsModal } from './components/AiSettingsModal';
 import { AiTutorWidget } from './components/AiTutorWidget';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginView } from './components/LoginView';
 import { Navbar } from './components/Navbar';
 import { ENCYCLOPEDIA_LESSONS } from './data/encyclopediaLessons';
@@ -881,15 +882,25 @@ export const App: React.FC = () => {
           }
         >
         {activeSession ? (
-          <ExamRunnerView
-            exam={activeSession.exam}
-            mode={activeSession.mode}
-            currentUser={currentUser}
-            security={resolveExamSecurity(activeSession.exam, storage.examSecurityOverrides)}
-            initialDraft={activeSession.initialDraft}
-            onFinish={handleFinishExam}
-            onCancel={() => setActiveSession(null)}
-          />
+          <ErrorBoundary
+            scopeLabel="Phòng thi trực tuyến"
+            resetKey={`${activeSession.exam.id}_${activeSession.mode}`}
+            draftContext={{ studentId: currentUser.id, examId: activeSession.exam.id }}
+            onBackToExams={() => {
+              setActiveSession(null);
+              handleNavigate('exams');
+            }}
+          >
+            <ExamRunnerView
+              exam={activeSession.exam}
+              mode={activeSession.mode}
+              currentUser={currentUser}
+              security={resolveExamSecurity(activeSession.exam, storage.examSecurityOverrides)}
+              initialDraft={activeSession.initialDraft}
+              onFinish={handleFinishExam}
+              onCancel={() => setActiveSession(null)}
+            />
+          </ErrorBoundary>
         ) : lastResult ? (
           <ExamResultView
             exam={lastResult.exam}

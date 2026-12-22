@@ -1480,6 +1480,43 @@ QUY TẮC TRÌNH BÀY BẮT BUỘC:
     aiLessonExpansionCache.save(entry);
     return { entry, fallbackFrom: apiRes.fallbackFrom };
   },
+
+  /**
+   * Chuyển một ảnh công thức Toán – Vật lí (PNG/JPEG từ MathType WMF/EMF dự phòng)
+   * sang chuỗi LaTeX chuẩn KaTeX (chỉ trả về phần biểu thức bên trong $...$).
+   */
+  async convertFormulaImageToLatex(
+    config: GeminiConfig,
+    pngDataUrl: string,
+  ): Promise<{ latex: string; modelUsed: string }> {
+    const inlineData = dataUrlToInlineData(pngDataUrl);
+    if (!inlineData) {
+      throw new Error('Ảnh công thức không hợp lệ.');
+    }
+    const prompt =
+      'Đây là ảnh một công thức Toán/Vật lí trích từ đề thi Word (MathType). Hãy chuyển CHÍNH XÁC sang mã LaTeX chuẩn KaTeX (VD: \\vec{F} = m\\vec{a}, \\frac{v^2 - v_0^2}{2s}). CHỈ trả về duy nhất chuỗi LaTeX, KHÔNG bọc trong dấu $, KHÔNG dùng markdown ```, KHÔNG giải thích thêm.';
+
+    const apiRes = await callGeminiApiWithFallback({
+      config,
+      contents: [
+        {
+          role: 'user',
+          parts: [{ text: prompt }, { inline_data: inlineData }],
+        },
+      ],
+      temperature: 0.1,
+    });
+
+    const cleaned = apiRes.text
+      .trim()
+      .replace(/^```(?:latex|tex)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .replace(/^\$\$?/, '')
+      .replace(/\$\$?$/, '')
+      .trim();
+
+    return { latex: cleaned, modelUsed: apiRes.modelUsed };
+  },
 };
 
 const AI_EXPANSION_CACHE_KEY = 'vatli_thpt_ai_encyclopedia_cache_v1';

@@ -75,32 +75,54 @@ export interface RandomizedQuestionEntry {
 
 export function buildRandomizedExamQuestions(params: {
   exam: Exam;
-  studentSeed: string;
+  studentSeed?: string | null;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
 }): RandomizedQuestionEntry[] {
   const { exam, studentSeed, shuffleQuestions, shuffleOptions } = params;
-  const baseSeed = hashStringToSeed(`${studentSeed.trim().toLowerCase()}::${exam.id}`);
+  if (!exam || !Array.isArray(exam.questions) || exam.questions.length === 0) {
+    return [];
+  }
+
+  const safeSeed = (typeof studentSeed === 'string' ? studentSeed : '').trim().toLowerCase() || 'default_candidate';
+  const safeExamId = typeof exam.id === 'string' && exam.id ? exam.id : 'exam_default';
+  const baseSeed = hashStringToSeed(`${safeSeed}::${safeExamId}`);
   const rng = createSeededRng(baseSeed);
 
-  let orderedQuestions = [...exam.questions];
+  // Loại bỏ các phần tử rỗng/hỏng nếu có từ dữ liệu cũ
+  let orderedQuestions = exam.questions.filter(
+    (q): q is Question => Boolean(q && typeof q === 'object' && typeof q.id === 'string' && q.type),
+  );
 
   if (shuffleQuestions && orderedQuestions.length > 1) {
     // Xáo trộn từng phần riêng (Phần I, II, III, IV) để giữ đúng cấu trúc đề chuẩn GDPT mới
     const sectionOrder: QuestionType[] = ['single_choice', 'true_false', 'short_answer', 'essay'];
     const grouped: Question[] = [];
+    const seenIds = new Set<string>();
     for (const qType of sectionOrder) {
       const bucket = orderedQuestions.filter((q) => q.type === qType);
       if (bucket.length > 0) {
-        grouped.push(...deterministicShuffle(bucket, rng));
+        for (const item of deterministicShuffle(bucket, rng)) {
+          grouped.push(item);
+          seenIds.add(item.id);
+        }
       }
+    }
+    // Giữ lại bất kì câu nào không khớp sectionOrder (phòng trường hợp mở rộng loại mới)
+    for (const item of orderedQuestions) {
+      if (!seenIds.has(item.id)) grouped.push(item);
     }
     orderedQuestions = grouped;
   }
 
   return orderedQuestions.map((q) => {
-    if (q.type === 'single_choice' && shuffleOptions) {
-      const qRng = createSeededRng(hashStringToSeed(`${studentSeed}::${exam.id}::${q.id}`));
+    if (
+      q.type === 'single_choice' &&
+      shuffleOptions &&
+      Array.isArray(q.options) &&
+      q.options.length >= 4
+    ) {
+      const qRng = createSeededRng(hashStringToSeed(`${safeSeed}::${safeExamId}::${q.id}`));
       const perm = deterministicShuffle([0, 1, 2, 3], qRng) as [number, number, number, number];
       return { question: q, optionOrder: perm };
     }

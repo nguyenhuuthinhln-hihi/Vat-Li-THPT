@@ -39,7 +39,7 @@ import type {
   ViolationType,
 } from '../types';
 import { firebaseSyncService } from '../services/firebaseSync';
-import { examDraftStorage, makeDraftKey } from '../services/storage';
+import { examDraftStorage, makeDraftKey, sanitizeExamDraft } from '../services/storage';
 import { buildRandomizedExamQuestions } from '../utils/examRandomizer';
 import {
   evaluateQuestion,
@@ -94,54 +94,84 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   onFinish,
   onCancel,
 }) => {
-  const isStrictExam = mode === 'exam' && security.strictMode;
-  const maxViolations = Math.max(1, security.maxViolations || 3);
-  const draftKey = makeDraftKey(currentUser.id, exam.id);
+  const isStrictExam = mode === 'exam' && Boolean(security?.strictMode);
+  const maxViolations = Math.max(1, security?.maxViolations || 3);
+  const safeStudentId = currentUser?.id || currentUser?.username || 'guest';
+  const safeStudentSeed = currentUser?.username || currentUser?.id || 'guest';
+  const safeDurationMinutes =
+    Number.isFinite(exam?.durationMinutes) && exam.durationMinutes > 0
+      ? exam.durationMinutes
+      : 30;
+  const draftKey = makeDraftKey(safeStudentId, exam?.id || 'exam');
+  const safeInitialDraft = useMemo(() => sanitizeExamDraft(initialDraft), [initialDraft]);
 
   // Deterministic seeded randomization per student username + examId
   const randomizedEntries = useMemo(
     () =>
       buildRandomizedExamQuestions({
         exam,
-        studentSeed: currentUser.username,
-        shuffleQuestions: mode === 'exam' && security.shuffleQuestions,
-        shuffleOptions: mode === 'exam' && security.shuffleOptions,
+        studentSeed: safeStudentSeed,
+        shuffleQuestions: mode === 'exam' && Boolean(security?.shuffleQuestions),
+        shuffleOptions: mode === 'exam' && Boolean(security?.shuffleOptions),
       }),
-    [exam, currentUser.username, mode, security.shuffleQuestions, security.shuffleOptions],
+    [exam, safeStudentSeed, mode, security?.shuffleQuestions, security?.shuffleOptions],
   );
 
   // Wall-clock deadline restored from draft (NEVER resets on F5!)
-  const startedAtRef = useRef<string>(initialDraft?.startedAt || new Date().toISOString());
+  const startedAtRef = useRef<string>(
+    safeInitialDraft?.startedAt || new Date().toISOString(),
+  );
   const deadlineMsRef = useRef<number>(
-    initialDraft?.deadlineAt
-      ? new Date(initialDraft.deadlineAt).getTime()
-      : new Date(startedAtRef.current).getTime() + Math.max(1, exam.durationMinutes) * 60 * 1000,
+    (() => {
+      if (safeInitialDraft?.deadlineAt) {
+        const parsed = new Date(safeInitialDraft.deadlineAt).getTime();
+        if (Number.isFinite(parsed)) return parsed;
+      }
+      const startMs = new Date(startedAtRef.current).getTime();
+      return (Number.isFinite(startMs) ? startMs : Date.now()) + safeDurationMinutes * 60 * 1000;
+    })(),
   );
 
   const [currentIndex, setCurrentIndex] = useState<number>(() => {
-    const idx = initialDraft?.currentIndex ?? 0;
+    const idx = safeInitialDraft?.currentIndex ?? 0;
     return Math.max(0, Math.min(idx, Math.max(0, randomizedEntries.length - 1)));
   });
-  const [answers, setAnswers] = useState<AnswerMap>(() => initialDraft?.answers || {});
+  const [answers, setAnswers] = useState<AnswerMap>(() => safeInitialDraft?.answers || {});
   const [flaggedIds, setFlaggedIds] = useState<Record<string, boolean>>(
-    () => initialDraft?.flaggedIds || {},
+    () => safeInitialDraft?.flaggedIds || {},
   );
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [violationCount, setViolationCount] = useState<number>(
-    () => initialDraft?.violationCount ?? 0,
+    () => safeInitialDraft?.violationCount ?? 0,
   );
   const [violationLogs, setViolationLogs] = useState<ViolationEvent[]>(
-    () => initialDraft?.violationLogs || [],
+    () => safeInitialDraft?.violationLogs || [],
   );
   const [lastViolationBanner, setLastViolationBanner] = useState<string>('');
   const [isLocked, setIsLocked] = useState<boolean>(false);
   const [showSubmitModal, setShowSubmitModal] = useState<boolean>(false);
-  const [lastSavedTime, setLastSavedTime] = useState<string>(() =>
-    initialDraft?.updatedAt
-      ? new Date(initialDraft.updatedAt).toLocaleTimeString('vi-VN')
-      : '',
-  );
+  const [lastSavedTime, setLastSavedTime] = useState<string>(() => {
+    if (!safeInitialDraft?.updatedAt) return '';
+    const d = new Date(safeInitialDraft.updatedAt);
+    return Number.isFinite(d.getTime()) ? d.toLocaleTimeString('vi-VN') : '';
+  });
   const [cloudDraftSynced, setCloudDraftSynced] = useState<boolean>(false);
+
+  // Essay editor hooks (MUST live above all early returns to satisfy Rules of Hooks!)
+  const essayTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [essayImageBusy, setEssayImageBusy] = useState(false);
+  const [essayImageMeta, setEssayImageMeta] = useState<Record<string, number>>({});
+
+  // Lifecycle & fullscreen transition grace refs
+  const mountedRef = useRef<boolean>(true);
+  const fullscreenGraceUntilRef = useRef<number>(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Strict Fullscreen Gate
   const [proctorStarted, setProctorStarted] = useState<boolean>(() => !isStrictExam);
@@ -179,8 +209,8 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     return {
       draftKey,
       examId: exam.id,
-      studentId: currentUser.id,
-      studentUsername: currentUser.username,
+      studentId: safeStudentId,
+      studentUsername: safeStudentSeed,
       mode,
       startedAt: startedAtRef.current,
       deadlineAt: new Date(deadlineMsRef.current).toISOString(),
@@ -191,29 +221,38 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       violationLogs: violationLogsRef.current,
       updatedAt: new Date().toISOString(),
     };
-  }, [draftKey, exam.id, currentUser.id, currentUser.username, mode]);
+  }, [draftKey, exam.id, safeStudentId, safeStudentSeed, mode]);
 
   const persistDraftNow = useCallback(
     (immediateCloud = false) => {
       if (finishedRef.current) return;
-      const draft = buildCurrentDraft();
-      examDraftStorage.saveDraft(draft);
-      setLastSavedTime(new Date(draft.updatedAt).toLocaleTimeString('vi-VN'));
+      try {
+        const draft = buildCurrentDraft();
+        examDraftStorage.saveDraft(draft);
+        if (mountedRef.current) {
+          setLastSavedTime(new Date(draft.updatedAt).toLocaleTimeString('vi-VN'));
+        }
 
-      if (firebaseSyncService.isConnected()) {
-        if (cloudSyncTimeoutRef.current) {
-          window.clearTimeout(cloudSyncTimeoutRef.current);
+        if (firebaseSyncService.isConnected()) {
+          if (cloudSyncTimeoutRef.current) {
+            window.clearTimeout(cloudSyncTimeoutRef.current);
+          }
+          const pushFn = () => {
+            void firebaseSyncService
+              .upsertExamDraft(draft)
+              .then((r) => {
+                if (r.ok && mountedRef.current) setCloudDraftSynced(true);
+              })
+              .catch(() => {});
+          };
+          if (immediateCloud) {
+            pushFn();
+          } else {
+            cloudSyncTimeoutRef.current = window.setTimeout(pushFn, 1200);
+          }
         }
-        const pushFn = () => {
-          void firebaseSyncService.upsertExamDraft(draft).then((r) => {
-            if (r.ok) setCloudDraftSynced(true);
-          });
-        };
-        if (immediateCloud) {
-          pushFn();
-        } else {
-          cloudSyncTimeoutRef.current = window.setTimeout(pushFn, 1200);
-        }
+      } catch (err) {
+        console.warn('Bỏ qua lỗi lưu nháp tạm:', err);
       }
     },
     [buildCurrentDraft],
@@ -221,46 +260,61 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
   // Sync draft immediately on first mount so F5 right away preserves deadlineAt
   useEffect(() => {
-    examDraftStorage.setActiveSession({
-      studentId: currentUser.id,
-      examId: exam.id,
-      mode,
-    });
-    persistDraftNow(true);
+    try {
+      examDraftStorage.setActiveSession({
+        studentId: safeStudentId,
+        examId: exam.id,
+        mode,
+      });
+      persistDraftNow(true);
+    } catch {
+      // Ignore storage failures
+    }
     return () => {
       if (cloudSyncTimeoutRef.current) {
         window.clearTimeout(cloudSyncTimeoutRef.current);
       }
     };
-  }, [currentUser.id, exam.id, mode, persistDraftNow]);
+  }, [safeStudentId, exam.id, mode, persistDraftNow]);
 
   // Also pull newer cloud draft on mount (handles switching device / reconnecting after offline)
   useEffect(() => {
     if (!firebaseSyncService.isConnected()) return;
     let cancelled = false;
-    void firebaseSyncService.fetchExamDraft(draftKey).then((remote) => {
-      if (cancelled || !remote || finishedRef.current) return;
-      const localUpdated = initialDraft?.updatedAt ? new Date(initialDraft.updatedAt).getTime() : 0;
-      const remoteUpdated = new Date(remote.updatedAt).getTime();
-      if (remoteUpdated > localUpdated) {
-        setAnswers(remote.answers || {});
-        setFlaggedIds(remote.flaggedIds || {});
-        setViolationCount((prev) => Math.max(prev, remote.violationCount || 0));
-        if (Array.isArray(remote.violationLogs) && remote.violationLogs.length > 0) {
-          setViolationLogs(remote.violationLogs);
+    void firebaseSyncService
+      .fetchExamDraft(draftKey)
+      .then((rawRemote) => {
+        if (cancelled || !rawRemote || finishedRef.current || !mountedRef.current) return;
+        try {
+          const remote = sanitizeExamDraft(rawRemote);
+          if (!remote) return;
+          const localUpdated = safeInitialDraft?.updatedAt
+            ? new Date(safeInitialDraft.updatedAt).getTime()
+            : 0;
+          const remoteUpdated = new Date(remote.updatedAt).getTime();
+          if (Number.isFinite(remoteUpdated) && remoteUpdated > localUpdated) {
+            setAnswers(remote.answers || {});
+            setFlaggedIds(remote.flaggedIds || {});
+            setViolationCount((prev) => Math.max(prev, remote.violationCount || 0));
+            if (Array.isArray(remote.violationLogs) && remote.violationLogs.length > 0) {
+              setViolationLogs(remote.violationLogs);
+            }
+            // Keep earliest deadline so clock cannot be extended
+            const remoteDeadline = new Date(remote.deadlineAt).getTime();
+            if (Number.isFinite(remoteDeadline) && remoteDeadline < deadlineMsRef.current) {
+              deadlineMsRef.current = remoteDeadline;
+              startedAtRef.current = remote.startedAt;
+            }
+          }
+        } catch (err) {
+          console.warn('Bỏ qua bản nháp Cloud không hợp lệ:', err);
         }
-        // Keep earliest deadline so clock cannot be extended
-        const remoteDeadline = new Date(remote.deadlineAt).getTime();
-        if (Number.isFinite(remoteDeadline) && remoteDeadline < deadlineMsRef.current) {
-          deadlineMsRef.current = remoteDeadline;
-          startedAtRef.current = remote.startedAt;
-        }
-      }
-    });
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [draftKey, initialDraft?.updatedAt]);
+  }, [draftKey, safeInitialDraft?.updatedAt]);
 
   const executeSubmit = useCallback(
     (reason: AutoSubmitReason) => {
@@ -270,19 +324,23 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
       setShowSubmitModal(false);
 
       // Exit fullscreen gracefully if active
-      if (typeof document !== 'undefined' && document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
+      try {
+        if (typeof document !== 'undefined' && document.fullscreenElement) {
+          void document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // Ignore
       }
 
-      examDraftStorage.clearDraft(currentUser.id, exam.id);
+      examDraftStorage.clearDraft(safeStudentId, exam.id);
       examDraftStorage.clearActiveSession();
       if (firebaseSyncService.isConnected()) {
-        void firebaseSyncService.deleteExamDraft(draftKey);
+        void firebaseSyncService.deleteExamDraft(draftKey).catch(() => {});
       }
 
       const durationSeconds =
         reason === 'time_up'
-          ? Math.max(1, exam.durationMinutes * 60)
+          ? Math.max(1, safeDurationMinutes * 60)
           : computeElapsed();
 
       onFinish({
@@ -294,7 +352,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
         autoSubmittedReason: reason,
       });
     },
-    [currentUser.id, exam.id, exam.durationMinutes, draftKey, computeElapsed, onFinish],
+    [safeStudentId, exam.id, safeDurationMinutes, draftKey, computeElapsed, onFinish],
   );
 
   // Wall-clock 1-second timer + Auto-Submit at 00:00
@@ -316,11 +374,17 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     return () => window.clearInterval(timer);
   }, [mode, computeRemaining, computeElapsed, executeSubmit]);
 
-  // Violation recorder with 1.5s debounce so 1 tab switch doesn't double-fire blur + visibilitychange
+  // Violation recorder with 1.5s debounce + 2s grace period right after entering Fullscreen
   const recordViolation = useCallback(
     (type: ViolationType, message: string) => {
       if (finishedRef.current || mode !== 'exam' || !proctorStarted) return;
       const now = Date.now();
+      if (
+        (type === 'window_blur' || type === 'exit_fullscreen' || type === 'tab_switch') &&
+        now < fullscreenGraceUntilRef.current
+      ) {
+        return;
+      }
       if (now - lastViolationEpochRef.current < 1500) return;
       lastViolationEpochRef.current = now;
 
@@ -421,16 +485,38 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
     };
   }, [mode, proctorStarted, isStrictExam, recordViolation]);
 
-  const enterFullscreenAndStart = async () => {
+  const enterFullscreenAndStart = () => {
+    // 2 giây ân hạn ngay khi chuyển sang Toàn màn hình để tránh trình duyệt bắn sự kiện blur/resize giả
+    fullscreenGraceUntilRef.current = Date.now() + 2000;
     try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
-        setIsFullscreen(true);
+      const rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+      if (
+        mountedRef.current &&
+        rootEl &&
+        !document.fullscreenElement &&
+        typeof rootEl.requestFullscreen === 'function'
+      ) {
+        const maybePromise = rootEl.requestFullscreen();
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          void maybePromise
+            .then(() => {
+              if (mountedRef.current) {
+                fullscreenGraceUntilRef.current = Date.now() + 2000;
+                setIsFullscreen(true);
+              }
+            })
+            .catch(() => {
+              // Some embedded/iOS browsers restrict requestFullscreen — still allow starting with listeners active
+            });
+        }
       }
     } catch {
-      // Some embedded/iOS browsers restrict requestFullscreen — still allow starting with listeners active
+      // Ignore fullscreen API errors
     }
-    setProctorStarted(true);
+    if (mountedRef.current) {
+      fullscreenGraceUntilRef.current = Date.now() + 2000;
+      setProctorStarted(true);
+    }
   };
 
   const currentEntry = randomizedEntries[currentIndex];
@@ -450,8 +536,12 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
   );
 
   const totalRawWeight = useMemo(
-    () => exam.questions.reduce((acc, q) => acc + getQuestionRawWeight(q), 0),
-    [exam.questions],
+    () =>
+      (Array.isArray(exam?.questions) ? exam.questions : []).reduce(
+        (acc, q) => acc + getQuestionRawWeight(q),
+        0,
+      ),
+    [exam?.questions],
   );
 
   const setAnswer = (questionId: string, value: UserAnswer) => {
@@ -528,14 +618,15 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
               {exam.title}
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-slate-500">
-              Thí sinh: <strong>{currentUser.fullName}</strong> (<code>@{currentUser.username}</code> · Lớp {currentUser.className})
+              Thí sinh: <strong>{currentUser?.fullName || safeStudentSeed}</strong> (<code>@{safeStudentSeed}</code>
+              {currentUser?.className ? ` · Lớp ${currentUser.className}` : ''})
             </p>
           </div>
         </div>
 
-        {initialDraft && (
+        {safeInitialDraft && (
           <div className="rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/40 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 font-semibold">
-            Đã khôi phục bài làm dở trước đó ({answeredCount}/{exam.questions.length} câu đã trả lời · còn{' '}
+            Đã khôi phục bài làm dở trước đó ({answeredCount}/{randomizedEntries.length} câu đã trả lời · còn{' '}
             <span className="font-mono">{formatDuration(remainingSeconds)}</span> · vi phạm hiện tại: {violationCount}/{maxViolations}).
           </div>
         )}
@@ -578,7 +669,7 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-500/25 cursor-pointer"
           >
             <Maximize2 className="w-4 h-4" />
-            {initialDraft ? 'Vào Toàn màn hình & Tiếp tục thi' : 'Vào Toàn màn hình & Bắt đầu thi'}
+            {safeInitialDraft ? 'Vào Toàn màn hình & Tiếp tục thi' : 'Vào Toàn màn hình & Bắt đầu thi'}
           </button>
         </div>
       </div>
@@ -596,9 +687,6 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
 
   // Red warning when under 5 minutes (< 300s)
   const isUnderFiveMinutes = mode === 'exam' && remainingSeconds < 300;
-  const essayTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [essayImageBusy, setEssayImageBusy] = useState(false);
-  const [essayImageMeta, setEssayImageMeta] = useState<Record<string, number>>({});
   const parsedCurrentEssay =
     currentQuestion.type === 'essay'
       ? parseEssayAnswerPayload(answers[currentQuestion.id])
@@ -859,67 +947,81 @@ export const ExamRunnerView: React.FC<ExamRunnerViewProps> = ({
           </div>
 
           {/* Single Choice (with deterministic optionOrder mapping back to original index) */}
-          {currentQuestion.type === 'single_choice' && (
+          {currentQuestion.type === 'single_choice' && Array.isArray(currentQuestion.options) && (
             <div className="space-y-2.5">
-              {currentEntry.optionOrder.map((origIdx, displayIdx) => {
-                const letters = ['A', 'B', 'C', 'D'];
-                const opt = currentQuestion.options[origIdx];
-                const selected = answers[currentQuestion.id] === origIdx;
-                const isCorrectOpt = origIdx === currentQuestion.correctIndex;
+              {(Array.isArray(currentEntry.optionOrder) && currentEntry.optionOrder.length > 0
+                ? currentEntry.optionOrder
+                : currentQuestion.options.map((_, i) => i)
+              )
+                .filter(
+                  (origIdx) =>
+                    typeof origIdx === 'number' &&
+                    origIdx >= 0 &&
+                    origIdx < currentQuestion.options.length,
+                )
+                .map((origIdx, displayIdx) => {
+                  const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
+                  const opt = currentQuestion.options[origIdx] ?? '';
+                  const selected = answers[currentQuestion.id] === origIdx;
+                  const isCorrectOpt = origIdx === currentQuestion.correctIndex;
 
-                let stateClasses =
-                  'border-slate-200 dark:border-slate-800 hover:border-indigo-400 bg-white dark:bg-slate-900';
-                if (isRevealed) {
-                  if (isCorrectOpt) {
+                  let stateClasses =
+                    'border-slate-200 dark:border-slate-800 hover:border-indigo-400 bg-white dark:bg-slate-900';
+                  if (isRevealed) {
+                    if (isCorrectOpt) {
+                      stateClasses =
+                        'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-500/15 ring-1 ring-emerald-500/30';
+                    } else if (selected && !isCorrectOpt) {
+                      stateClasses =
+                        'border-rose-500 bg-rose-50/80 dark:bg-rose-500/15 ring-1 ring-rose-500/30';
+                    }
+                  } else if (selected) {
                     stateClasses =
-                      'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-500/15 ring-1 ring-emerald-500/30';
-                  } else if (selected && !isCorrectOpt) {
-                    stateClasses =
-                      'border-rose-500 bg-rose-50/80 dark:bg-rose-500/15 ring-1 ring-rose-500/30';
+                      'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-500/15 ring-1 ring-indigo-500/30';
                   }
-                } else if (selected) {
-                  stateClasses =
-                    'border-indigo-600 bg-indigo-50/80 dark:bg-indigo-500/15 ring-1 ring-indigo-500/30';
-                }
 
-                return (
-                  <button
-                    key={origIdx}
-                    type="button"
-                    disabled={isLocked}
-                    onClick={() => setAnswer(currentQuestion.id, origIdx)}
-                    className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3 transition-all disabled:opacity-60 cursor-pointer ${stateClasses}`}
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${
-                        isRevealed && isCorrectOpt
-                          ? 'bg-emerald-600 text-white'
-                          : isRevealed && selected && !isCorrectOpt
-                            ? 'bg-rose-600 text-white'
-                            : selected
-                              ? 'bg-indigo-600 text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
+                  return (
+                    <button
+                      key={origIdx}
+                      type="button"
+                      disabled={isLocked}
+                      onClick={() => setAnswer(currentQuestion.id, origIdx)}
+                      className={`w-full text-left p-3.5 rounded-xl border flex items-start gap-3 transition-all disabled:opacity-60 cursor-pointer ${stateClasses}`}
                     >
-                      {letters[displayIdx]}
-                    </span>
-                    <span className="text-sm sm:text-[15px] text-slate-800 dark:text-slate-100 pt-0.5 leading-relaxed">
-                      <MathRenderer text={opt} />
-                    </span>
-                  </button>
-                );
-              })}
+                      <span
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-extrabold shrink-0 ${
+                          isRevealed && isCorrectOpt
+                            ? 'bg-emerald-600 text-white'
+                            : isRevealed && selected && !isCorrectOpt
+                              ? 'bg-rose-600 text-white'
+                              : selected
+                                ? 'bg-indigo-600 text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {letters[displayIdx] || String(displayIdx + 1)}
+                      </span>
+                      <span className="text-sm sm:text-[15px] text-slate-800 dark:text-slate-100 pt-0.5 leading-relaxed">
+                        <MathRenderer text={opt} />
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
           )}
 
           {/* True/False */}
-          {currentQuestion.type === 'true_false' && (
+          {currentQuestion.type === 'true_false' && Array.isArray(currentQuestion.statements) && (
             <div className="space-y-3">
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Chọn <strong>Đúng</strong> hoặc <strong>Sai</strong> cho từng ý a, b, c, d.
               </p>
               {currentQuestion.statements.map((stmt) => {
-                const tfAns = (answers[currentQuestion.id] as TrueFalseAnswer | undefined) || {};
+                const rawAns = answers[currentQuestion.id];
+                const tfAns: TrueFalseAnswer =
+                  rawAns && typeof rawAns === 'object' && !Array.isArray(rawAns)
+                    ? (rawAns as TrueFalseAnswer)
+                    : {};
                 const chosen = tfAns[stmt.id];
                 const setChoice = (val: boolean) => {
                   setAnswer(currentQuestion.id, { ...tfAns, [stmt.id]: val });

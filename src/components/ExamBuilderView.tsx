@@ -134,9 +134,154 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
   const [smartDefaultLevel, setSmartDefaultLevel] = useState<CognitiveLevel>('thong-hieu');
   const smartTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Upload state
+  // Upload state + AI inline formula image conversion
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadError, setUploadError] = useState('');
+  const [convertingFormulaImgs, setConvertingFormulaImgs] = useState(false);
+
+  const INLINE_EQ_IMG_REGEX =
+    /!\[eq\]\((data:image\/(?:svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+)\)/g;
+
+  const inlineFormulaImageCount = useMemo(() => {
+    let total = 0;
+    const countIn = (s?: string) => {
+      if (!s) return;
+      const matches = s.match(INLINE_EQ_IMG_REGEX);
+      if (matches) total += matches.length;
+    };
+    questions.forEach((q) => {
+      countIn(q.prompt);
+      countIn(q.explanation);
+      if (q.type === 'single_choice') q.options.forEach(countIn);
+      else if (q.type === 'true_false') q.statements.forEach((st) => countIn(st.text));
+      else if (q.type === 'essay') countIn(q.sampleAnswer);
+    });
+    return total;
+  }, [questions]);
+
+  const rasterizeDataUrlToPng = async (src: string): Promise<string> => {
+    if (src.startsWith('data:image/png;base64,') || src.startsWith('data:image/jpeg;base64,')) {
+      return src;
+    }
+    return new Promise<string>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const w = Math.max(60, Math.min(800, (img.naturalWidth || 160) * 2));
+        const h = Math.max(32, Math.min(400, (img.naturalHeight || 48) * 2));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas context unavailable'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('Không thể render ảnh SVG sang PNG'));
+      img.src = src;
+    });
+  };
+
+  const handleConvertFormulaImagesWithAi = async () => {
+    if (!geminiConfig.apiKey.trim()) {
+      onOpenAiSettings();
+      return;
+    }
+    if (inlineFormulaImageCount === 0) return;
+
+    setConvertingFormulaImgs(true);
+    setStatusMessage(null);
+    try {
+      const uniqueUrls = new Set<string>();
+      const collect = (s?: string) => {
+        if (!s) return;
+        for (const m of s.matchAll(INLINE_EQ_IMG_REGEX)) {
+          if (m[1]) uniqueUrls.add(m[1]);
+        }
+      };
+      questions.forEach((q) => {
+        collect(q.prompt);
+        collect(q.explanation);
+        if (q.type === 'single_choice') q.options.forEach(collect);
+        else if (q.type === 'true_false') q.statements.forEach((st) => collect(st.text));
+        else if (q.type === 'essay') collect(q.sampleAnswer);
+      });
+
+      const urlToLatex = new Map<string, string>();
+      let convertedCount = 0;
+      for (const url of uniqueUrls) {
+        try {
+          const pngUrl = await rasterizeDataUrlToPng(url);
+          const res = await geminiAiService.convertFormulaImageToLatex(geminiConfig, pngUrl);
+          if (res.latex) {
+            urlToLatex.set(url, `$${res.latex}$`);
+            convertedCount += 1;
+          }
+        } catch {
+          // Giữ lại ảnh SVG inline nếu 1 công thức đơn lẻ lỗi
+        }
+      }
+
+      const replaceIn = (s: string): string =>
+        s.replace(INLINE_EQ_IMG_REGEX, (full, url: string) => urlToLatex.get(url) ?? full);
+
+      setQuestions((prev) =>
+        prev.map((q) => {
+          if (q.type === 'single_choice') {
+            return {
+              ...q,
+              prompt: replaceIn(q.prompt),
+              explanation: replaceIn(q.explanation),
+              options: q.options.map(replaceIn) as [string, string, string, string],
+            };
+          }
+          if (q.type === 'true_false') {
+            return {
+              ...q,
+              prompt: replaceIn(q.prompt),
+              explanation: replaceIn(q.explanation),
+              statements: q.statements.map((st) => ({
+                ...st,
+                text: replaceIn(st.text),
+              })) as typeof q.statements,
+            };
+          }
+          if (q.type === 'essay') {
+            return {
+              ...q,
+              prompt: replaceIn(q.prompt),
+              explanation: replaceIn(q.explanation),
+              ...(q.sampleAnswer !== undefined ? { sampleAnswer: replaceIn(q.sampleAnswer) } : {}),
+            };
+          }
+          return {
+            ...q,
+            prompt: replaceIn(q.prompt),
+            explanation: replaceIn(q.explanation),
+          };
+        }),
+      );
+
+      setStatusMessage({
+        type: convertedCount > 0 ? 'ok' : 'err',
+        text:
+          convertedCount > 0
+            ? `AI Vision đã chuyển thành công ${convertedCount}/${uniqueUrls.size} công thức ảnh sang LaTeX chuẩn KaTeX!`
+            : 'Không chuyển được công thức ảnh nào. Hãy kiểm tra lại Gemini API Key.',
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Lỗi khi gọi AI chuyển công thức ảnh.',
+      });
+    } finally {
+      setConvertingFormulaImgs(false);
+    }
+  };
 
   // Manual form state + Matrix metadata tags + Cursor-aware Physics Symbol insertion
   const [qType, setQType] = useState<QuestionType>('single_choice');
@@ -409,9 +554,14 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           setTitle(file.name.replace(/\.[^.]+$/, ''));
         }
         setQuestions(docxRes.questions);
+        const formulaParts: string[] = [];
+        if (docxRes.mathTypeCount > 0) formulaParts.push(`${docxRes.mathTypeCount} công thức MathType → LaTeX`);
+        if (docxRes.ommlCount > 0) formulaParts.push(`${docxRes.ommlCount} công thức OMML → LaTeX`);
+        if (docxRes.wmfFallbackCount > 0) formulaParts.push(`${docxRes.wmfFallbackCount} ảnh công thức WMF/SVG inline`);
+        if (docxRes.imageCount > 0) formulaParts.push(`${docxRes.imageCount} hình ảnh nhúng`);
         setStatusMessage({
           type: 'ok',
-          text: `Đã đọc file Word "${file.name}": ${docxRes.questions.length} câu hỏi (${docxRes.ommlCount} công thức OMML → LaTeX, ${docxRes.imageCount} hình ảnh nhúng).`,
+          text: `Đã đọc file Word "${file.name}": ${docxRes.questions.length} câu hỏi${formulaParts.length > 0 ? ` (${formulaParts.join(', ')})` : ''}.`,
         });
         return;
       }
@@ -2072,6 +2222,28 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {inlineFormulaImageCount > 0 && (
+              <button
+                type="button"
+                disabled={convertingFormulaImgs}
+                onClick={() => void handleConvertFormulaImagesWithAi()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:opacity-95 text-white text-xs sm:text-sm font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                title={
+                  geminiConfig.apiKey
+                    ? 'Dùng Gemini Vision chuyển các ảnh công thức WMF/SVG dự phòng sang LaTeX'
+                    : 'Nhập Gemini API Key để chuyển công thức ảnh sang LaTeX tự động'
+                }
+              >
+                {convertingFormulaImgs ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Sparkles className="w-4 h-4" />
+                )}
+                {convertingFormulaImgs
+                  ? 'Đang chuyển công thức ảnh...'
+                  : `Chuyển công thức ảnh sang LaTeX bằng AI (${inlineFormulaImageCount})`}
+              </button>
+            )}
             <button
               type="button"
               disabled={questions.length === 0}
@@ -2137,6 +2309,29 @@ export const ExamBuilderView: React.FC<ExamBuilderViewProps> = ({
                   <div className="text-slate-900 dark:text-slate-100">
                     <MathRenderer text={q.prompt} />
                   </div>
+                  {q.type === 'single_choice' && Array.isArray(q.options) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-xs">
+                      {q.options.map((opt, oIdx) => (
+                        <div
+                          key={oIdx}
+                          className={`px-2.5 py-1.5 rounded-lg border ${
+                            q.correctIndex === oIdx
+                              ? 'border-emerald-300 dark:border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-500/10 text-emerald-900 dark:text-emerald-200 font-semibold'
+                              : 'border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900/70 text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <span className="font-bold mr-1">{['A', 'B', 'C', 'D'][oIdx]}.</span>
+                          <MathRenderer text={opt} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {q.type === 'essay' && q.sampleAnswer && q.sampleAnswer !== 'Chưa có lời giải chi tiết.' && (
+                    <div className="mt-1.5 p-2 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/50 text-xs text-slate-700 dark:text-slate-300">
+                      <strong className="text-indigo-700 dark:text-indigo-300">Đáp án mẫu: </strong>
+                      <MathRenderer text={q.sampleAnswer} />
+                    </div>
+                  )}
                   {q.images && q.images.length > 0 && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {q.images.map((src, imgIdx) => (

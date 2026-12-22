@@ -69,11 +69,13 @@ export function renderPhysicsKatex(latex: string, displayMode = false): string {
 }
 
 /**
- * Render định dạng nhẹ (**in đậm**, `mã`) cho phần văn bản tiếng Việt nằm ngoài công thức
+ * Render định dạng nhẹ (**in đậm**, `mã`, và ảnh công thức dự phòng inline ![eq](data:image/...))
+ * cho phần văn bản tiếng Việt nằm ngoài công thức KaTeX.
  */
 function renderFormattedPlainLine(line: string, keyPrefix: string): React.ReactNode {
   const unescaped = line.replace(/\\\$/g, '$');
-  const tokenRegex = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const tokenRegex =
+    /(!\[eq\]\(data:image\/(?:svg\+xml|png|jpeg|webp);base64,[A-Za-z0-9+/=]+\)|\*\*[^*]+\*\*|`[^`]+`)/g;
   const parts: React.ReactNode[] = [];
   let lastIdx = 0;
   let m: RegExpExecArray | null;
@@ -84,7 +86,17 @@ function renderFormattedPlainLine(line: string, keyPrefix: string): React.ReactN
       parts.push(unescaped.slice(lastIdx, m.index));
     }
     const token = m[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
+    if (token.startsWith('![eq](') && token.endsWith(')')) {
+      const src = token.slice(6, -1);
+      parts.push(
+        <img
+          key={`${keyPrefix}-eq-${partIdx++}`}
+          src={src}
+          alt="Công thức toán học"
+          className="inline-block align-middle max-h-10 max-w-full mx-0.5 px-1 py-0.5 rounded bg-white/95 dark:bg-white border border-slate-200/70 dark:border-slate-700 object-contain"
+        />,
+      );
+    } else if (token.startsWith('**') && token.endsWith('**')) {
       parts.push(
         <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-bold">
           {token.slice(2, -2)}

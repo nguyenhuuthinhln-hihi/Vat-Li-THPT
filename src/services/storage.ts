@@ -952,7 +952,43 @@ export const storageService = {
 };
 
 export function makeDraftKey(studentId: string, examId: string): string {
-  return `${studentId}__${examId}`;
+  return `${studentId || 'guest'}__${examId || 'exam'}`;
+}
+
+export function sanitizeExamDraft(raw: unknown): ExamDraft | null {
+  try {
+    if (!raw || typeof raw !== 'object') return null;
+    const d = raw as Partial<ExamDraft>;
+    if (typeof d.examId !== 'string' || !d.examId) return null;
+    if (typeof d.studentId !== 'string' || !d.studentId) return null;
+    const startedMs = typeof d.startedAt === 'string' ? new Date(d.startedAt).getTime() : NaN;
+    const deadlineMs = typeof d.deadlineAt === 'string' ? new Date(d.deadlineAt).getTime() : NaN;
+    if (!Number.isFinite(startedMs) || !Number.isFinite(deadlineMs)) return null;
+
+    return {
+      draftKey: typeof d.draftKey === 'string' && d.draftKey ? d.draftKey : makeDraftKey(d.studentId, d.examId),
+      examId: d.examId,
+      studentId: d.studentId,
+      studentUsername: typeof d.studentUsername === 'string' ? d.studentUsername : '',
+      mode: d.mode === 'practice' ? 'practice' : 'exam',
+      startedAt: new Date(startedMs).toISOString(),
+      deadlineAt: new Date(deadlineMs).toISOString(),
+      answers: d.answers && typeof d.answers === 'object' && !Array.isArray(d.answers) ? d.answers : {},
+      flaggedIds:
+        d.flaggedIds && typeof d.flaggedIds === 'object' && !Array.isArray(d.flaggedIds)
+          ? d.flaggedIds
+          : {},
+      currentIndex: typeof d.currentIndex === 'number' && Number.isFinite(d.currentIndex) ? Math.max(0, Math.floor(d.currentIndex)) : 0,
+      violationCount: typeof d.violationCount === 'number' && Number.isFinite(d.violationCount) ? Math.max(0, Math.floor(d.violationCount)) : 0,
+      violationLogs: Array.isArray(d.violationLogs) ? d.violationLogs : [],
+      updatedAt:
+        typeof d.updatedAt === 'string' && Number.isFinite(new Date(d.updatedAt).getTime())
+          ? d.updatedAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const examDraftStorage = {
@@ -961,15 +997,25 @@ export const examDraftStorage = {
       const raw = localStorage.getItem(DRAFTS_STORAGE_KEY);
       if (!raw) return {};
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, ExamDraft>) : {};
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const clean: Record<string, ExamDraft> = {};
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        const safe = sanitizeExamDraft(v);
+        if (safe) clean[k] = safe;
+      }
+      return clean;
     } catch {
       return {};
     }
   },
 
   loadDraft(studentId: string, examId: string): ExamDraft | null {
-    const all = this.loadAll();
-    return all[makeDraftKey(studentId, examId)] || null;
+    try {
+      const all = this.loadAll();
+      return sanitizeExamDraft(all[makeDraftKey(studentId, examId)]);
+    } catch {
+      return null;
+    }
   },
 
   saveDraft(draft: ExamDraft): void {
@@ -992,8 +1038,20 @@ export const examDraftStorage = {
     }
   },
 
+  clearAllDrafts(): void {
+    try {
+      localStorage.removeItem(DRAFTS_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+  },
+
   listDraftsForStudent(studentId: string): ExamDraft[] {
-    return Object.values(this.loadAll()).filter((d) => d.studentId === studentId);
+    try {
+      return Object.values(this.loadAll()).filter((d) => d.studentId === studentId);
+    } catch {
+      return [];
+    }
   },
 
   setActiveSession(payload: { studentId: string; examId: string; mode: ExamMode }): void {
