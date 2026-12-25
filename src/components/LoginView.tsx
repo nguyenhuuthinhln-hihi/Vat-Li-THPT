@@ -6,6 +6,7 @@ import {
   EyeOff,
   GraduationCap,
   Info,
+  Loader2,
   Lock,
   LogIn,
   Moon,
@@ -17,7 +18,10 @@ import {
 import type { SyncConnectionState, ThemeMode } from '../types';
 
 interface LoginViewProps {
-  onLogin: (username: string, password: string) => { ok: boolean; error?: string };
+  onLogin: (
+    username: string,
+    password: string,
+  ) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   theme: ThemeMode;
   onToggleTheme: () => void;
   syncState: SyncConnectionState;
@@ -34,21 +38,28 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     if (!username.trim() || !password) {
       setError('Vui lòng nhập đầy đủ Tên đăng nhập và Mật khẩu.');
       return;
     }
-    const res = onLogin(username, password);
-    if (!res.ok) {
-      setError(
-        res.error ||
-          'Tài khoản không tồn tại hoặc chưa được kích hoạt. Vui lòng liên hệ Giáo viên để được cấp tài khoản.',
-      );
+    setSubmitting(true);
+    try {
+      const res = await onLogin(username, password);
+      if (!res.ok) {
+        setError(
+          res.error ||
+            'Tài khoản không tồn tại hoặc chưa được kích hoạt. Vui lòng liên hệ Giáo viên để được cấp tài khoản.',
+        );
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -71,6 +82,12 @@ export const LoginView: React.FC<LoginViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {syncState === 'connecting' && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/15 border border-indigo-200 dark:border-indigo-500/30 text-indigo-700 dark:text-indigo-300 text-xs font-semibold">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Đang đồng bộ Cloud...
+            </span>
+          )}
           {syncState === 'connected' && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-semibold">
               <Cloud className="w-3.5 h-3.5" />
@@ -205,10 +222,22 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
               <button
                 type="submit"
-                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md shadow-indigo-500/20 transition-colors cursor-pointer"
+                disabled={submitting}
+                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md shadow-indigo-500/20 transition-colors disabled:opacity-60 cursor-pointer"
               >
-                <LogIn className="w-4 h-4" />
-                Đăng nhập
+                {submitting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    {syncState === 'connecting'
+                      ? 'Đang tải danh sách tài khoản từ Cloud...'
+                      : 'Đang xác thực đăng nhập...'}
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-4 h-4" />
+                    Đăng nhập
+                  </>
+                )}
               </button>
             </form>
 

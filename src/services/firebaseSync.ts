@@ -27,11 +27,25 @@ import type {
 import { isLegacyMockAccount, isLegacyMockAttempt } from './storage';
 
 const FIREBASE_CONFIG_KEY = 'vatli_thpt_firebase_config_v1';
+const FIREBASE_DISABLED_KEY = 'vatli_thpt_firebase_disabled_v1';
 const USERS_COLLECTION = 'users';
 const SUBMISSIONS_COLLECTION = 'submissions';
 const DRAFTS_COLLECTION = 'exam_drafts';
 const EXAMS_COLLECTION = 'vatli_thpt_shared';
 const EXAMS_DOC_ID = 'exams_config';
+
+/**
+ * Cấu hình Firebase Firestore mặc định của hệ thống Vật lí THPT.
+ * Mọi máy tính và điện thoại đều tự động kết nối & đồng bộ tài khoản, đề thi, kết quả ngay khi mở web.
+ */
+export const DEFAULT_FIREBASE_CONFIG: FirebaseConfig = {
+  apiKey: 'AIzaSyA-2pV2rsCblloD5Dhr5iqf2lY0Xwpt84s',
+  authDomain: 'vat-li-thpt.firebaseapp.com',
+  projectId: 'vat-li-thpt',
+  storageBucket: 'vat-li-thpt.firebasestorage.app',
+  messagingSenderId: '277735643711',
+  appId: '1:277735643711:web:3e817ce837436bf6edb68a',
+};
 
 let appInstance: FirebaseApp | null = null;
 let dbInstance: Firestore | null = null;
@@ -116,24 +130,55 @@ export function parseFirebaseConfigInput(
 export const firebaseSyncService = {
   loadSavedConfig(): FirebaseConfig | null {
     try {
+      if (localStorage.getItem(FIREBASE_DISABLED_KEY) === '1') {
+        return null;
+      }
       const raw = localStorage.getItem(FIREBASE_CONFIG_KEY);
-      if (!raw) return null;
+      if (!raw) return DEFAULT_FIREBASE_CONFIG;
       const parsed = JSON.parse(raw) as FirebaseConfig;
       if (parsed && parsed.apiKey && parsed.projectId && parsed.appId) {
         return parsed;
       }
-      return null;
+      return DEFAULT_FIREBASE_CONFIG;
     } catch {
-      return null;
+      return DEFAULT_FIREBASE_CONFIG;
     }
   },
 
+  isUsingDefaultConfig(config: FirebaseConfig | null): boolean {
+    if (!config) return false;
+    return (
+      config.projectId === DEFAULT_FIREBASE_CONFIG.projectId &&
+      config.appId === DEFAULT_FIREBASE_CONFIG.appId
+    );
+  },
+
   saveConfig(config: FirebaseConfig): void {
-    localStorage.setItem(FIREBASE_CONFIG_KEY, JSON.stringify(config));
+    try {
+      localStorage.removeItem(FIREBASE_DISABLED_KEY);
+      localStorage.setItem(FIREBASE_CONFIG_KEY, JSON.stringify(config));
+    } catch {
+      // Ignore storage quota errors
+    }
   },
 
   clearConfig(): void {
-    localStorage.removeItem(FIREBASE_CONFIG_KEY);
+    try {
+      localStorage.removeItem(FIREBASE_CONFIG_KEY);
+      localStorage.setItem(FIREBASE_DISABLED_KEY, '1');
+    } catch {
+      // Ignore
+    }
+  },
+
+  restoreDefaultConfig(): FirebaseConfig {
+    try {
+      localStorage.removeItem(FIREBASE_DISABLED_KEY);
+      localStorage.removeItem(FIREBASE_CONFIG_KEY);
+    } catch {
+      // Ignore
+    }
+    return DEFAULT_FIREBASE_CONFIG;
   },
 
   async disconnect(): Promise<void> {
@@ -396,6 +441,29 @@ export const firebaseSyncService = {
   },
 
   /**
+   * Tải nhanh danh sách tài khoản mới nhất từ collection `users` (dùng khi xác thực đăng nhập đa thiết bị)
+   */
+  async fetchLatestUsers(): Promise<
+    { ok: true; accounts: UserAccount[] } | { ok: false; error: string }
+  > {
+    if (!dbInstance) {
+      return { ok: false, error: 'Chưa kết nối Firebase Firestore.' };
+    }
+    try {
+      const usersSnap = await getDocs(collection(dbInstance, USERS_COLLECTION));
+      const accounts = usersSnap.docs
+        .map((d) => d.data() as UserAccount)
+        .filter((u) => u && u.id && !isLegacyMockAccount(u));
+      return { ok: true, accounts };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Không thể tải danh sách tài khoản từ Firestore.',
+      };
+    }
+  },
+
+  /**
    * Giáo viên đẩy toàn bộ dữ liệu sạch (không mock) lên các collection chuẩn của Firestore
    */
   async pushSharedData(shared: SharedAppData): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -403,19 +471,22 @@ export const firebaseSyncService = {
       return { ok: false, error: 'Chưa kết nối Firebase Firestore.' };
     }
     try {
-      const batch = writeBatch(dbInstance);
+      const ops: Array<{ ref: ReturnType<typeof doc>; payload: unknown }> = [];
 
       // Push users
       shared.accounts
         .filter((a) => !isLegacyMockAccount(a))
         .forEach((acc) => {
-          batch.set(doc(dbInstance!, USERS_COLLECTION, acc.id), sanitizeForFirestore(acc));
+          ops.push({
+            ref: doc(dbInstance!, USERS_COLLECTION, acc.id),
+            payload: sanitizeForFirestore(acc),
+          });
         });
 
       // Push exams config
-      batch.set(
-        doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID),
-        sanitizeForFirestore({
+      ops.push({
+        ref: doc(dbInstance, EXAMS_COLLECTION, EXAMS_DOC_ID),
+        payload: sanitizeForFirestore({
           customExams: shared.customExams,
           questionBank: shared.questionBank || [],
           examClassAssignments: shared.examClassAssignments,
@@ -423,16 +494,26 @@ export const firebaseSyncService = {
           examContestOverrides: shared.examContestOverrides || {},
           updatedAt: new Date().toISOString(),
         }),
-      );
+      });
 
       // Push submissions
       shared.attempts
         .filter((a) => !isLegacyMockAttempt(a))
         .forEach((att) => {
-          batch.set(doc(dbInstance!, SUBMISSIONS_COLLECTION, att.id), sanitizeForFirestore(att));
+          ops.push({
+            ref: doc(dbInstance!, SUBMISSIONS_COLLECTION, att.id),
+            payload: sanitizeForFirestore(att),
+          });
         });
 
-      await batch.commit();
+      // Commit theo lô 400 bản ghi để không bao giờ vượt giới hạn 500 ops/batch của Firestore
+      const CHUNK_SIZE = 400;
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const batch = writeBatch(dbInstance);
+        const slice = ops.slice(i, i + CHUNK_SIZE);
+        slice.forEach((item) => batch.set(item.ref, item.payload));
+        await batch.commit();
+      }
 
       // Dọn luôn các bản ghi mẫu cũ nếu lỡ tồn tại trên Firestore từ phiên bản trước
       await Promise.allSettled([
@@ -478,6 +559,8 @@ export const firebaseSyncService = {
             customExams?: Exam[];
             questionBank?: Question[];
             examClassAssignments?: Record<string, string[]>;
+            examSecurityOverrides?: Record<string, ExamSecurityConfig>;
+            examContestOverrides?: Record<string, ExamContestConfig>;
           })
         : {};
 
@@ -488,6 +571,8 @@ export const firebaseSyncService = {
           customExams: Array.isArray(examsData.customExams) ? examsData.customExams : undefined,
           questionBank: Array.isArray(examsData.questionBank) ? examsData.questionBank : undefined,
           examClassAssignments: examsData.examClassAssignments,
+          examSecurityOverrides: examsData.examSecurityOverrides,
+          examContestOverrides: examsData.examContestOverrides,
           attempts,
           updatedAt: new Date().toISOString(),
         },

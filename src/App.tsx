@@ -155,7 +155,7 @@ export const App: React.FC = () => {
   const [showAiSettings, setShowAiSettings] = useState(false);
   const [pendingExplain, setPendingExplain] = useState<AiExplainRequest | null>(null);
 
-  // Firebase Cloud Sync State
+  // Firebase Cloud Sync State (mặc định tự động kết nối dự án vat-li-thpt trên mọi thiết bị)
   const [savedFirebaseConfig, setSavedFirebaseConfig] = useState<FirebaseConfig | null>(() =>
     firebaseSyncService.loadSavedConfig(),
   );
@@ -165,6 +165,12 @@ export const App: React.FC = () => {
   const [syncError, setSyncError] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const isApplyingRemoteRef = useRef(false);
+  const storageRef = useRef<AppStorageData>(storage);
+  storageRef.current = storage;
+  // Ảnh chụp dữ liệu cục bộ trước khi kéo Cloud lần đầu (để gộp an toàn dữ liệu cũ của máy Giáo viên lên Firestore)
+  const preSyncLocalSnapshotRef = useRef<AppStorageData>(storage);
+  const initialSyncPromiseRef = useRef<Promise<{ ok: boolean; error?: string }> | null>(null);
+  const teacherCloudMergedRef = useRef<boolean>(false);
 
   // Active Exam Runner or Result Session
   const [activeSession, setActiveSession] = useState<{
@@ -201,7 +207,7 @@ export const App: React.FC = () => {
     }
   }, [storage.theme]);
 
-  // Auto-connect Firebase on startup if config exists
+  // Auto-connect Firebase on startup (mặc định kết nối vat-li-thpt)
   const connectToFirebase = useCallback(
     async (config: FirebaseConfig, currentStorageSnapshot?: AppStorageData) => {
       setSyncState('connecting');
@@ -209,7 +215,11 @@ export const App: React.FC = () => {
       const res = await firebaseSyncService.connect(config, {
         onRemoteUpdate: (remoteShared) => {
           isApplyingRemoteRef.current = true;
-          setStorage((prev) => storageService.mergeSharedData(prev, remoteShared));
+          setStorage((prev) => {
+            const merged = storageService.mergeSharedData(prev, remoteShared);
+            storageRef.current = merged;
+            return merged;
+          });
           setLastSyncedAt(remoteShared.updatedAt || new Date().toISOString());
           window.setTimeout(() => {
             isApplyingRemoteRef.current = false;
@@ -232,9 +242,9 @@ export const App: React.FC = () => {
       setSyncState('connected');
       setLastSyncedAt(new Date().toISOString());
 
-      // Seed cloud document on first connection if empty
+      // Seed cloud document on first connection if Firestore is completely empty
       if (!res.hasRemoteData) {
-        const base = currentStorageSnapshot ?? storageService.load();
+        const base = currentStorageSnapshot ?? storageRef.current ?? storageService.load();
         await firebaseSyncService.pushSharedData(storageService.extractSharedData(base));
       }
 
@@ -243,10 +253,57 @@ export const App: React.FC = () => {
     [],
   );
 
+  // Tự động gộp các tài khoản/đề thi cục bộ cũ trên máy Giáo viên lên Firestore ở lần đăng nhập đầu tiên
+  const migrateTeacherLocalDataToCloudIfNeeded = useCallback(async (baseStorage: AppStorageData) => {
+    const TEACHER_MERGED_KEY = 'vatli_thpt_teacher_cloud_merged_v1';
+    if (teacherCloudMergedRef.current) return;
+    try {
+      if (localStorage.getItem(TEACHER_MERGED_KEY)) {
+        teacherCloudMergedRef.current = true;
+        return;
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    if (!firebaseSyncService.isConnected()) return;
+    teacherCloudMergedRef.current = true;
+
+    const { merged, addedCount } = storageService.mergeLocalSnapshotIntoCloud(
+      baseStorage,
+      preSyncLocalSnapshotRef.current,
+    );
+
+    if (addedCount > 0) {
+      storageRef.current = merged;
+      setStorage(merged);
+    }
+
+    const pushRes = await firebaseSyncService.pushSharedData(
+      storageService.extractSharedData(merged),
+    );
+    if (pushRes.ok) {
+      setLastSyncedAt(new Date().toISOString());
+      try {
+        localStorage.setItem(TEACHER_MERGED_KEY, new Date().toISOString());
+      } catch {
+        // Ignore
+      }
+    } else {
+      teacherCloudMergedRef.current = false;
+    }
+  }, []);
+
   useEffect(() => {
     const cfg = firebaseSyncService.loadSavedConfig();
     if (cfg) {
-      void connectToFirebase(cfg);
+      const p = connectToFirebase(cfg);
+      initialSyncPromiseRef.current = p;
+      void p.finally(() => {
+        if (initialSyncPromiseRef.current === p) {
+          initialSyncPromiseRef.current = null;
+        }
+      });
     }
     // Tự động đồng bộ lại bài làm lên Firestore khi thiết bị PWA có mạng trở lại
     const handleBackOnline = () => {
@@ -264,6 +321,13 @@ export const App: React.FC = () => {
       void firebaseSyncService.disconnect();
     };
   }, [connectToFirebase]);
+
+  // Nếu Giáo viên đã đăng nhập sẵn trong phiên cũ trước khi bật Cloud mặc định → gộp dữ liệu cục bộ ngay khi Cloud kết nối xong
+  useEffect(() => {
+    if (currentUser?.role === 'teacher' && syncState === 'connected') {
+      void migrateTeacherLocalDataToCloudIfNeeded(storageRef.current);
+    }
+  }, [currentUser?.role, syncState, migrateTeacherLocalDataToCloudIfNeeded]);
 
   // Strict RBAC hash sync (giữ nguyên #join=CODE nếu đang vào phòng thi qua link)
   useEffect(() => {
@@ -365,15 +429,49 @@ export const App: React.FC = () => {
     [storage.attempts],
   );
 
-  // Auth Handlers
-  const handleLogin = (username: string, password: string) => {
-    const res = storageService.login(storage, username, password);
+  // Auth Handlers (chờ đồng bộ danh sách tài khoản mới nhất từ Firestore trước khi xác thực)
+  const handleLogin = async (username: string, password: string) => {
+    // 1. Nếu đang kéo dữ liệu lần đầu từ Firestore, chờ hoàn tất trước khi kiểm tra tài khoản
+    if (initialSyncPromiseRef.current) {
+      try {
+        await initialSyncPromiseRef.current;
+      } catch {
+        // Fallback sang dữ liệu cục bộ nếu rớt mạng
+      }
+    }
+
+    let latestStorage = storageRef.current;
+    let res = storageService.login(latestStorage, username, password);
+
+    // 2. Nếu chưa khớp cục bộ và đang kết nối Cloud -> kéo trực tiếp bảng `users` mới nhất từ Firestore rồi kiểm tra lại
+    if (!res.ok && firebaseSyncService.isConnected()) {
+      const remoteUsers = await firebaseSyncService.fetchLatestUsers();
+      if (remoteUsers.ok && remoteUsers.accounts.length > 0) {
+        latestStorage = storageService.mergeSharedData(latestStorage, {
+          accounts: remoteUsers.accounts,
+          updatedAt: new Date().toISOString(),
+        });
+        storageRef.current = latestStorage;
+        setStorage(latestStorage);
+        setLastSyncedAt(new Date().toISOString());
+        res = storageService.login(latestStorage, username, password);
+      }
+    }
+
     if (!res.ok) return { ok: false, error: res.error };
+
+    storageRef.current = res.data;
     setStorage(res.data);
     setActiveSession(null);
     setLastResult(null);
     setActiveTab('dashboard');
     window.location.hash = '#dashboard';
+
+    // 3. Nếu là Giáo viên đăng nhập lần đầu sau khi bật Cloud -> tự động gộp và đẩy dữ liệu cục bộ cũ lên Firestore
+    if (res.user.role === 'teacher' && firebaseSyncService.isConnected()) {
+      void migrateTeacherLocalDataToCloudIfNeeded(res.data);
+    }
+
     return { ok: true };
   };
 
@@ -1111,21 +1209,27 @@ export const App: React.FC = () => {
                   const res = storageService.toggleLockStudent(storage, uid);
                   setStorage(res.data);
                   if (res.account && firebaseSyncService.isConnected()) {
-                    void firebaseSyncService.upsertUser(res.account);
+                    void firebaseSyncService.upsertUser(res.account).then((r) => {
+                      if (r.ok) setLastSyncedAt(new Date().toISOString());
+                    });
                   }
                 }}
                 onResetPassword={(uid, pwd) => {
                   const res = storageService.resetStudentPassword(storage, uid, pwd);
                   setStorage(res.data);
                   if (res.account && firebaseSyncService.isConnected()) {
-                    void firebaseSyncService.upsertUser(res.account);
+                    void firebaseSyncService.upsertUser(res.account).then((r) => {
+                      if (r.ok) setLastSyncedAt(new Date().toISOString());
+                    });
                   }
                 }}
                 onDeleteStudent={(uid, deleteRelated) => {
                   const res = storageService.deleteStudentAccount(storage, uid, deleteRelated);
                   setStorage(res.data);
                   if (firebaseSyncService.isConnected()) {
-                    void firebaseSyncService.deleteUser(uid, res.removedAttemptIds);
+                    void firebaseSyncService.deleteUser(uid, res.removedAttemptIds).then((r) => {
+                      if (r.ok) setLastSyncedAt(new Date().toISOString());
+                    });
                   }
                 }}
               />
@@ -1141,6 +1245,10 @@ export const App: React.FC = () => {
                 savedConfig={savedFirebaseConfig}
                 lastSyncedAt={lastSyncedAt}
                 onConnectFirebase={(cfg) => connectToFirebase(cfg, storage)}
+                onRestoreDefaultFirebase={() => {
+                  const defCfg = firebaseSyncService.restoreDefaultConfig();
+                  return connectToFirebase(defCfg, storage);
+                }}
                 onPushToCloud={async () => {
                   const res = await firebaseSyncService.pushSharedData(
                     storageService.extractSharedData(storage),

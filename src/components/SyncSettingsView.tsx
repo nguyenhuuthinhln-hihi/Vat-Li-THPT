@@ -21,7 +21,11 @@ import {
   Unplug,
 } from 'lucide-react';
 import type { FirebaseConfig, GeminiConfig, GeminiModelOption, SyncConnectionState } from '../types';
-import { parseFirebaseConfigInput } from '../services/firebaseSync';
+import {
+  DEFAULT_FIREBASE_CONFIG,
+  firebaseSyncService,
+  parseFirebaseConfigInput,
+} from '../services/firebaseSync';
 import {
   DEFAULT_GEMINI_MODEL,
   GEMINI_MODEL_OPTIONS,
@@ -39,6 +43,7 @@ interface SyncSettingsViewProps {
   savedConfig: FirebaseConfig | null;
   lastSyncedAt: string | null;
   onConnectFirebase: (config: FirebaseConfig) => Promise<{ ok: boolean; error?: string }>;
+  onRestoreDefaultFirebase: () => Promise<{ ok: boolean; error?: string }>;
   onPushToCloud: () => Promise<{ ok: boolean; error?: string }>;
   onPullFromCloud: () => Promise<{ ok: boolean; error?: string }>;
   onDisconnectFirebase: () => Promise<void>;
@@ -90,6 +95,7 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
   savedConfig,
   lastSyncedAt,
   onConnectFirebase,
+  onRestoreDefaultFirebase,
   onPushToCloud,
   onPullFromCloud,
   onDisconnectFirebase,
@@ -128,11 +134,20 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
   }, [mergedAiOptions]);
 
   // Firebase state
+  const isDefaultConfig = firebaseSyncService.isUsingDefaultConfig(savedConfig);
   const [configText, setConfigText] = useState<string>(() =>
-    savedConfig ? JSON.stringify(savedConfig, null, 2) : '',
+    savedConfig
+      ? JSON.stringify(savedConfig, null, 2)
+      : JSON.stringify(DEFAULT_FIREBASE_CONFIG, null, 2),
   );
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  React.useEffect(() => {
+    if (savedConfig) {
+      setConfigText(JSON.stringify(savedConfig, null, 2));
+    }
+  }, [savedConfig]);
 
   const handleSaveAi = (e: React.FormEvent) => {
     e.preventDefault();
@@ -291,8 +306,23 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
     setBusy(true);
     await onDisconnectFirebase();
     setBusy(false);
-    setConfigText('');
-    setFeedback({ type: 'ok', text: 'Đã ngắt kết nối Firebase.' });
+    setFeedback({ type: 'ok', text: 'Đã ngắt kết nối Firebase (chạy cục bộ). Bạn có thể bấm "Kết nối cấu hình mặc định" bất kỳ lúc nào.' });
+  };
+
+  const handleRestoreDefault = async () => {
+    setBusy(true);
+    setFeedback(null);
+    const res = await onRestoreDefaultFirebase();
+    setBusy(false);
+    if (res.ok) {
+      setConfigText(JSON.stringify(DEFAULT_FIREBASE_CONFIG, null, 2));
+      setFeedback({
+        type: 'ok',
+        text: `Đã kết nối lại Firebase Firestore mặc định (${DEFAULT_FIREBASE_CONFIG.projectId})!`,
+      });
+    } else {
+      setFeedback({ type: 'err', text: res.error || 'Không thể kết nối Firebase mặc định.' });
+    }
   };
 
   const copyRules = () => {
@@ -503,58 +533,81 @@ export const SyncSettingsView: React.FC<SyncSettingsViewProps> = ({
               )}
             </div>
             <div>
-              <div className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                {syncState === 'connected'
-                  ? `2. Đồng bộ Firebase Firestore · Project: ${savedConfig?.projectId}`
-                  : syncState === 'connecting'
-                    ? '2. Đang kết nối tới Firebase Firestore...'
-                    : syncState === 'error'
-                      ? '2. Lỗi kết nối Firebase Firestore'
-                      : '2. Đồng bộ nhiều thiết bị — Đang chạy cục bộ (localStorage)'}
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  {syncState === 'connected'
+                    ? `2. Đồng bộ Firebase Firestore · Project: ${savedConfig?.projectId}`
+                    : syncState === 'connecting'
+                      ? '2. Đang kết nối tới Firebase Firestore...'
+                      : syncState === 'error'
+                        ? '2. Lỗi kết nối Firebase Firestore'
+                        : '2. Đồng bộ nhiều thiết bị — Đang chạy cục bộ (localStorage)'}
+                </div>
+                {isDefaultConfig && syncState === 'connected' && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                    Mặc định tự động
+                  </span>
+                )}
               </div>
               <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
                 {syncState === 'connected'
                   ? lastSyncedAt
-                    ? `Lần đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleString('vi-VN')}`
+                    ? `Lần đồng bộ gần nhất: ${new Date(lastSyncedAt).toLocaleString('vi-VN')} · Tự động đồng bộ trên mọi máy tính & điện thoại.`
                     : 'Đang lắng nghe thay đổi theo thời gian thực (onSnapshot).'
                   : syncState === 'error'
                     ? syncError
-                    : 'Kết nối Firebase Firestore miễn phí để đồng bộ tài khoản, đề thi và bài nộp giữa nhiều máy.'}
+                    : 'Bấm "Kết nối cấu hình mặc định (vat-li-thpt)" để đồng bộ tài khoản, đề thi và bài nộp giữa nhiều máy.'}
               </div>
             </div>
           </div>
 
-          {syncState === 'connected' && (
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {syncState === 'connected' ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handlePush}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
+                  Đẩy dữ liệu cục bộ lên Cloud
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handlePull}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  <CloudDownload className="w-4 h-4" />
+                  Tải từ Cloud
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleDisconnect}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 text-xs font-semibold cursor-pointer"
+                >
+                  <Unplug className="w-4 h-4" />
+                  Ngắt kết nối
+                </button>
+              </>
+            ) : (
               <button
                 type="button"
-                disabled={busy}
-                onClick={handlePush}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                disabled={busy || syncState === 'connecting'}
+                onClick={handleRestoreDefault}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
               >
-                <CloudUpload className="w-4 h-4" />
-                Đẩy lên Cloud
+                {busy || syncState === 'connecting' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <PlugZap className="w-4 h-4" />
+                )}
+                Kết nối cấu hình mặc định (vat-li-thpt)
               </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handlePull}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-50"
-              >
-                <CloudDownload className="w-4 h-4" />
-                Tải từ Cloud
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleDisconnect}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 dark:border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold cursor-pointer"
-              >
-                <Unplug className="w-4 h-4" />
-                Ngắt kết nối
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         {feedback && (

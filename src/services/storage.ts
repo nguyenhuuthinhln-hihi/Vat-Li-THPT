@@ -305,6 +305,83 @@ export const storageService = {
     return next;
   },
 
+  /**
+   * Gộp không mất dữ liệu (union merge) các tài khoản học sinh, đề thi tự tạo, ngân hàng câu hỏi
+   * và bài nộp đang có sẵn trong localStorage của máy Giáo viên vào dữ liệu Cloud ở lần đăng nhập đầu tiên.
+   */
+  mergeLocalSnapshotIntoCloud(
+    current: AppStorageData,
+    localSnapshot: AppStorageData,
+  ): { merged: AppStorageData; addedCount: number } {
+    let addedCount = 0;
+
+    // 1. Gộp tài khoản (giữ bản trên Cloud nếu trùng id hoặc username; bổ sung tài khoản cục bộ chưa có trên Cloud)
+    const accountIds = new Set(current.accounts.map((a) => a.id));
+    const accountUsernames = new Set(current.accounts.map((a) => a.username.toLowerCase()));
+    const extraAccounts = localSnapshot.accounts.filter((a) => {
+      if (isLegacyMockAccount(a)) return false;
+      if (accountIds.has(a.id) || accountUsernames.has(a.username.toLowerCase())) return false;
+      return true;
+    });
+    addedCount += extraAccounts.length;
+    const mergedAccounts = ensureDefaultTeacherExists([...current.accounts, ...extraAccounts]);
+
+    // 2. Gộp đề thi tự tạo theo id
+    const examIds = new Set(current.customExams.map((e) => e.id));
+    const extraExams = localSnapshot.customExams.filter((e) => e && e.id && !examIds.has(e.id));
+    addedCount += extraExams.length;
+    const mergedExams = [...current.customExams, ...extraExams];
+
+    // 3. Gộp ngân hàng câu hỏi theo id
+    const bankIds = new Set(current.questionBank.map((q) => q.id));
+    const extraBank = localSnapshot.questionBank.filter((q) => q && q.id && !bankIds.has(q.id));
+    addedCount += extraBank.length;
+    const mergedBank = [...current.questionBank, ...extraBank];
+
+    // 4. Gộp bài nộp theo id
+    const attemptIds = new Set(current.attempts.map((a) => a.id));
+    const extraAttempts = localSnapshot.attempts.filter(
+      (a) => a && a.id && !isLegacyMockAttempt(a) && !attemptIds.has(a.id),
+    );
+    addedCount += extraAttempts.length;
+    const mergedAttempts = [...current.attempts, ...extraAttempts].sort(
+      (a, b) => new Date(b.finishedAt).getTime() - new Date(a.finishedAt).getTime(),
+    );
+
+    // 5. Gộp Problemset submissions theo id
+    const subIds = new Set(current.problemSubmissions.map((s) => s.id));
+    const extraSubs = localSnapshot.problemSubmissions.filter((s) => s && s.id && !subIds.has(s.id));
+    const mergedSubs = [...current.problemSubmissions, ...extraSubs];
+
+    const merged: AppStorageData = {
+      ...current,
+      accounts: mergedAccounts,
+      customExams: mergedExams,
+      questionBank: mergedBank,
+      examClassAssignments: {
+        ...localSnapshot.examClassAssignments,
+        ...current.examClassAssignments,
+      },
+      examSecurityOverrides: {
+        ...localSnapshot.examSecurityOverrides,
+        ...current.examSecurityOverrides,
+      },
+      examContestOverrides: {
+        ...localSnapshot.examContestOverrides,
+        ...current.examContestOverrides,
+      },
+      attempts: mergedAttempts,
+      problemSubmissions: mergedSubs,
+      problemOverrides: {
+        ...localSnapshot.problemOverrides,
+        ...current.problemOverrides,
+      },
+    };
+
+    this.save(merged);
+    return { merged, addedCount };
+  },
+
   getPersonalData(data: AppStorageData, userId: string): UserPersonalData {
     const existing = data.personalByUser[userId];
     if (!existing) return createEmptyPersonalData();
